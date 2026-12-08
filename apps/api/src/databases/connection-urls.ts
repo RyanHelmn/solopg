@@ -9,7 +9,7 @@ export function parseConnectionUrls(output: string): ConnectionUrls {
   const databaseUrl = /^DATABASE_URL=(\S+)$/m.exec(output)?.[1];
   const directUrl = /^DIRECT_URL=(\S+)$/m.exec(output)?.[1];
   if (!databaseUrl || !directUrl) {
-    throw new BadRequestException("solopg did not return connection URLs");
+    throw new BadRequestException("Solopg did not return connection URLs");
   }
   return { databaseUrl, directUrl };
 }

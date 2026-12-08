@@ -73,7 +73,7 @@ You can change the dashboard's port in Settings. The two services restart on the
 | `solopg init` | Detect Pigsty and write `/etc/solopg.conf` |
 | `solopg status` | Show what is on this server |
 | `solopg config` | Show settings |
-| `solopg config set <KEY> <value>` | Change a setting. A new API port, dashboard port or private address restarts the API and dashboard |
+| `solopg config set <KEY> <value>` | Change a setting. A new API port or dashboard port restarts the API and dashboard |
 | `solopg create <name>` | Make a database with its own user and password |
 | `solopg url <database>` | Show a database's connection strings |
 | `solopg list` | List databases |

@@ -30,7 +30,7 @@ export class SolopgCliService {
         .map((s) => s?.trim())
         .filter(Boolean)
         .join("\n");
-      throw new BadRequestException(message || "solopg command failed");
+      throw new BadRequestException(message || "Solopg command failed");
     }
   }
 }

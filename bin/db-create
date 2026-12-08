@@ -12,7 +12,7 @@ registry_init
 if [ -n "$(P -c "select 1 from pg_roles where rolname='$N'")" ]; then
   PARENT=$(registry_parent "$N")
   [ -z "$PARENT" ] || { echo "$N is registered as a branch of $PARENT: recreate it with 'solopg branch', nothing done"; exit 1; }
-  registry_get "$N" || { echo "user $N already exists here and is not in the solopg registry: nothing done"; exit 1; }
+  registry_get "$N" || { echo "user $N already exists here and is not in the Solopg registry: nothing done"; exit 1; }
 else
   make_role "$N"
 fi

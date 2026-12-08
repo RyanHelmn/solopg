@@ -14,3 +14,4 @@ setup/
 .agents/
 .claude/
 skills-lock.json
+apps/web/AGENTS.md

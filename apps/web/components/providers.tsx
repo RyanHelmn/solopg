@@ -14,7 +14,7 @@ export function Providers({ children }: { children: ReactNode }) {
   const [client] = useState(
     () =>
       new QueryClient({
-        defaultOptions: { queries: { retry: false } },
+        defaultOptions: { queries: { retry: false, staleTime: 30_000, refetchOnWindowFocus: false } },
         queryCache: new QueryCache({ onError: redirectOnUnauthorized }),
         mutationCache: new MutationCache({ onError: redirectOnUnauthorized }),
       }),

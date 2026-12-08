@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
 
-const RESTART_KEYS = ["PRIVATE_HOST", "API_PORT", "WEB_PORT"];
+const RESTART_KEYS = ["API_PORT", "WEB_PORT"];
 
 export function useUpdateSettings() {
   const client = useQueryClient();

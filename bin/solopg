@@ -4,23 +4,23 @@ set -euo pipefail
 ROOT=$(dirname "$(readlink -f "$0")")
 CONF=/etc/solopg.conf
 usage() { cat <<EOF
-solopg: Neon-style databases on your own Pigsty box
+solopg: create, branch and share Postgres databases on a Pigsty server you own
 
   solopg init                        detect Pigsty and write $CONF
-  solopg status                      show what is on this box
+  solopg status                      show what is on this server
   solopg config                      show settings
   solopg config set <KEY> <value>    change a setting
   solopg create <name>               make a database with its own user and password
-  solopg url <database>              show the connection URLs of a database made by solopg
+  solopg url <database>              show the connection URLs of a database made by Solopg
   solopg list                        list databases, one per line, tab-separated
   solopg drop <database>             delete a database and its user  (--yes to skip the question)
   solopg branch <database> <name>    copy a database into <database>_<name>  (--refresh to re-copy, --expose to open it, --yes to skip the question)
   solopg adopt <database>            register a database made another way, so it can be branched and exposed
-  solopg expose <database>           open one database to the outside over TLS
+  solopg expose <database>           open one database to the internet over TLS
   solopg unexpose <database>         make it private again
   solopg setup-pooler                make pooled connections work for new databases  (run as root)
   solopg setup-public                install a TLS certificate and open the ports for public access  (run as root)
-  solopg migrate <name>              copy a Neon database onto this box      (--refresh to re-copy, --yes to skip the question)
+  solopg migrate <name>              copy a Neon database onto this server   (--refresh to re-copy, --yes to skip the question)
 EOF
 }
 valid_port() { [[ "$1" =~ ^[0-9]{1,5}$ ]] && [ "$((10#$1))" -ge 1 ] && [ "$((10#$1))" -le 65535 ]; }
@@ -58,11 +58,9 @@ case "$cmd" in
     K="${2:?usage: solopg config set <KEY> <value>}"; V="${3-}"
     { [[ "$K" =~ ^[A-Z_]+$ ]] && grep -q "^$K=" $CONF; } || { echo "unknown setting $K: one of $(cut -d= -f1 $CONF | tr '\n' ' ')"; exit 1; }
     [[ "$V" =~ ^[A-Za-z0-9._:/-]*$ ]] || { echo "invalid value"; exit 1; }
+    if [ "$K" = CLUSTER ] && ! [[ "$V" =~ ^[a-z0-9-]+$ ]]; then echo "CLUSTER must be lowercase letters, digits and hyphens"; exit 1; fi
     case "$K" in PG_PORT|POOLER_PORT|API_PORT|WEB_PORT) valid_port "$V" || { echo "$K must be a number from 1 to 65535"; exit 1; }; V=$((10#$V)) ;; esac
     OLD=$(sed -n "s/^$K=//p" $CONF)
-    if [ "$K" = PRIVATE_HOST ] && [ "$V" != 127.0.0.1 ] && ! { [ -n "$V" ] && grep -qxF -- "$V" < <(hostname -I | tr -s ' ' '\n'); }; then
-      echo "PRIVATE_HOST must be an IP address on this server: one of $(hostname -I)"; exit 1
-    fi
     case "$K" in API_PORT|WEB_PORT)
       [ "$V" -ge 1024 ] || { echo "$K must be 1024 or higher: the Solopg services do not run as root"; exit 1; }
       for O in PG_PORT POOLER_PORT API_PORT WEB_PORT; do
@@ -71,7 +69,7 @@ case "$cmd" in
       if [ "$V" != "$OLD" ] && command -v ss >/dev/null 2>&1 && ss -ltnH | awk -v p=":$V" '{n=length($4); if (substr($4,n-length(p)+1)==p) f=1} END{exit !f}'; then echo "port $V is already in use on this server: nothing changed"; exit 1; fi ;;
     esac
     sed -i "s|^$K=.*|$K=$V|" $CONF; cat $CONF
-    case "$K" in API_PORT|WEB_PORT|PRIVATE_HOST)
+    case "$K" in API_PORT|WEB_PORT)
       if [ "$V" != "$OLD" ] && systemctl cat solopg-api >/dev/null 2>&1; then
         if systemd-run --quiet --on-active=2 systemctl restart solopg-api solopg-web; then echo "restarting the Solopg API and dashboard"
         else echo "could not schedule the restart: run 'systemctl restart solopg-api solopg-web'"; fi

@@ -7,7 +7,7 @@ export function useDeleteDatabase() {
   return useMutation({
     mutationFn: (name: string) => api<void>(`/databases/${name}`, { method: "DELETE" }),
     onSuccess: (_data, name) => {
-      toast.success(`${name} deleted`);
+      toast.success(`Database ${name} deleted`);
       return client.invalidateQueries({ queryKey: ["databases"] });
     },
   });

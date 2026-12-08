@@ -46,7 +46,7 @@ describe("SolopgCliService", () => {
 
     const bare = jest.fn<ExecFile>().mockRejectedValue(new Error("spawn sudo ENOENT"));
     await expect(serviceWith(bare).run(["list"])).rejects.toMatchObject({
-      response: { message: "solopg command failed" },
+      response: { message: "Solopg command failed" },
     });
   });
 });

@@ -17,15 +17,12 @@ function readConf(path: string): Record<string, string> {
   }
 }
 
-export function readListenAddress(path: string): { host: string; port: number } {
-  const values = readConf(path);
-  const host = values.PRIVATE_HOST;
-  const port = Number(values.API_PORT);
-  if (!host) throw new Error(`PRIVATE_HOST is missing in ${path}`);
+export function readApiPort(path: string): number {
+  const port = Number(readConf(path).API_PORT);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error(`API_PORT is missing or invalid in ${path}`);
   }
-  return { host, port };
+  return port;
 }
 
 export function readWebPort(path: string): number {

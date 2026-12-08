@@ -30,7 +30,6 @@ echo "pooler_auth_query=$(yn grep -qE '^auth_query' $INI)"
 echo "pooler_wildcard=$(yn grep -q '^\*' /etc/pgbouncer/database.txt)"
 echo "pooler_hba_list=$(yn grep -qE '^ *pgb_hba_rules:' "${PH:-/nonexistent}/pigsty.yml")"
 echo "pooler_tls=$(yn sh -c "grep -qE '^client_tls_cert_file' $INI && grep -qE '^client_tls_sslmode *= *(allow|prefer|require|verify-ca|verify-full)' $INI")"
-echo "tools=$(for t in neon-migrate db-branch db-public pgb-fixup; do [ -x /usr/local/bin/$t ] && printf '%s ' $t; done)"
 echo "databases:"
 P -F ' ' -c "select d.datname, pg_get_userbyid(d.datdba), replace(pg_size_pretty(pg_database_size(d.datname)),' ','') from pg_database d where not d.datistemplate and d.datname <> 'postgres' order by 1" | while read -r n o z; do
   x=private; [ -n "$PH" ] && grep -q "db: $n ,addr: world" "$PH/pigsty.yml" && x=exposed

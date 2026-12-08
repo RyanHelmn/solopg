@@ -124,11 +124,6 @@ cp /etc/solopg-api.env /root/env.before
 touch /opt/solopg-api/stale /opt/solopg-api/apps/web/.next/cache/planted
 bash /tmp/repo/install.sh > /root/run3.out 2>&1 || { cat /root/run3.out; echo "FAIL: third run failed"; exit 1; }
 t "env file changed on re-run" cmp /etc/solopg-api.env /root/env.before
-printf 'BETTER_AUTH_URL=http://localhost:4401\nWEB_ORIGIN=http://localhost:4401\n' >> /etc/solopg-api.env
-bash /tmp/repo/install.sh > /root/run3b.out 2>&1 || { cat /root/run3b.out; echo "FAIL: run with legacy env lines failed"; exit 1; }
-t "legacy env lines not removed" [ "$(grep -cE '^(BETTER_AUTH_URL|WEB_ORIGIN)=' /etc/solopg-api.env)" = 0 ]
-t "env not preserved after removing legacy lines" cmp /etc/solopg-api.env /root/env.before
-t "env mode after cleanup" [ "$(stat -c %a /etc/solopg-api.env)" = 640 ]
 t "env owner after cleanup" [ "$(stat -c %U:%G /etc/solopg-api.env)" = root:solopg ]
 t "deleted source file left behind" [ ! -e /opt/solopg-api/stale ]
 t "file planted in the cache survived the rebuild" [ ! -e /opt/solopg-api/apps/web/.next/cache/planted ]

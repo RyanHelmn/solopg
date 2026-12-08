@@ -7,7 +7,6 @@ import { DatabaseList } from "./database-list";
 
 const db = (name: string, extra: Partial<Database> = {}): Database => ({
   name,
-  owner: name,
   size: "8 MB",
   exposed: false,
   parent: null,

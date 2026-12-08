@@ -16,7 +16,7 @@ function setup(status: Record<string, string>) {
 
 describe("StatusView", () => {
   it("flags a failed check and a port that differs from Settings", () => {
-    setup({ pigsty: "yes", role: "replica", postgres_port: "5432", tools: "" });
+    setup({ pigsty: "yes", role: "replica", postgres_port: "5432" });
     expect(screen.getAllByText("OK")).toHaveLength(1);
     expect(screen.getByText("Needs attention")).toBeInTheDocument();
     expect(screen.getByText(/This server is a replica/)).toBeInTheDocument();

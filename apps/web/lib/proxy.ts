@@ -23,11 +23,11 @@ export async function proxyRequest(
   segments: string[],
   confPath = CONF_PATH,
 ): Promise<Response> {
-  if (!LOCAL_HOST.test(req.headers.get("host") ?? "")) return json(403, "forbidden");
+  if (!LOCAL_HOST.test(req.headers.get("host") ?? "")) return json(403, "Forbidden.");
   const target = await getApiTarget(confPath);
-  if (!target) return json(502, "solopg is not set up on this server");
+  if (!target) return json(502, "Solopg is not set up on this server.");
   const path = mapPath(segments);
-  if (!path) return json(404, "not found");
+  if (!path) return json(404, "Not found.");
 
   const headers: Record<string, string> = {};
   for (const name of FORWARDED_REQUEST_HEADERS) {
@@ -64,7 +64,7 @@ export async function proxyRequest(
         );
       },
     );
-    upstream.on("error", () => resolve(json(502, "the solopg API is not reachable")));
+    upstream.on("error", () => resolve(json(502, "The Solopg API is not reachable.")));
     req.signal.addEventListener("abort", () => upstream.destroy());
 
     if (req.body && req.method !== "GET" && req.method !== "HEAD") {

@@ -39,7 +39,7 @@ registry_put() {
 registry_has() { [ -n "$(P -d solopg -c "select 1 from registry where name='$1'")" ]; }
 registry_get() {
   local e
-  e=$(P -d solopg -c "select password_enc from registry where name='$1'") || { echo "could not read the solopg registry"; exit 1; }
+  e=$(P -d solopg -c "select password_enc from registry where name='$1'") || { echo "could not read the Solopg registry"; exit 1; }
   [ -n "$e" ] || return 1
   PW=$("${ENC[@]}" -d <<<"$e" 2>/dev/null) || PW=
   [[ "$PW" =~ ^[A-Za-z0-9._~-]{1,128}$ ]] || { echo "the stored password for $1 could not be decrypted: $KEY may be the wrong key"; exit 1; }

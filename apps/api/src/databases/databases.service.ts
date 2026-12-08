@@ -3,7 +3,7 @@ import { assertNames } from "../cli/names.js";
 import { SolopgCliService } from "../cli/solopg-cli.service.js";
 import { type ConnectionUrls, parseConnectionUrls } from "./connection-urls.js";
 
-export interface DatabaseSummary {
+interface DatabaseSummary {
   name: string;
   owner: string;
   size: string;
@@ -12,7 +12,7 @@ export interface DatabaseSummary {
   registered: boolean;
 }
 
-export interface BranchResult extends ConnectionUrls {
+interface BranchResult extends ConnectionUrls {
   name: string;
 }
 

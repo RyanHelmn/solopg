@@ -27,10 +27,10 @@ t "url created the key" [ ! -e /etc/solopg.key ]
 t "url created the solopg database" [ "$(q -c "select count(*) from pg_database where datname='solopg'")" = 0 ]
 t "list on a fresh server prints nothing" [ -z "$($F list)" ]
 t "list created the solopg database" [ "$(q -c "select count(*) from pg_database where datname='solopg'")" = 0 ]
-refuse "drop on a fresh server" "something was not created by solopg: nothing done" $F drop something --yes
+refuse "drop on a fresh server" "something was not created by Solopg: nothing done" $F drop something --yes
 t "drop created the key" [ ! -e /etc/solopg.key ]
 t "drop created the solopg database" [ "$(q -c "select count(*) from pg_database where datname='solopg'")" = 0 ]
-refuse "branch on a fresh server" "was not created by solopg" $F branch nothing x
+refuse "branch on a fresh server" "was not created by Solopg" $F branch nothing x
 t "branch created the key" [ ! -e /etc/solopg.key ]
 t "branch created the solopg database" [ "$(q -c "select count(*) from pg_database where datname='solopg'")" = 0 ]
 echo "--- 1 create"
@@ -62,7 +62,7 @@ refuse "url with an invalid name" "lowercase letters" $F url Bad
 echo "--- 3 refusals"
 refuse "create twice" "already exists" $F create app
 q -c "create role loose_role login"
-refuse "create with existing role" "not in the solopg registry" $F create loose_role
+refuse "create with existing role" "not in the Solopg registry" $F create loose_role
 refuse "create with uppercase" "lowercase letters" $F create Bad
 refuse "create with injection" "lowercase letters" $F create 'a;b'
 t "nothing created for invalid names" [ "$(q -c "select count(*) from pg_database where datname in ('Bad','a;b')")" = 0 ]
@@ -113,7 +113,7 @@ out=$(notty $F drop app --yes 2>&1 || true); echo "$out"
 t "branches not listed" grep -q app_dev <<<"$out"
 n "drop without --yes" notty $F drop app_dev
 t "app_dev dropped without --yes" [ "$(q -c "select count(*) from pg_database where datname='app_dev'")" = 1 ]
-refuse "drop missing" "was not created by solopg" $F drop nope --yes
+refuse "drop missing" "was not created by Solopg" $F drop nope --yes
 refuse "drop of a parent with branches" "has branches" $F drop app --yes
 $F drop app_dev --yes
 t "branch database left" [ "$(q -c "select count(*) from pg_database where datname='app_dev'")" = 0 ]
@@ -124,7 +124,7 @@ $F drop app --yes >/dev/null
 t "parent left" [ "$(q -c "select count(*) from pg_database where datname='app'")" = 0 ]
 echo "--- 8 unregistered database"
 q -c "create role loose login"; q -c "create database loose owner loose"
-refuse "drop of an unregistered database" "was not created by solopg" $F drop loose --yes
+refuse "drop of an unregistered database" "was not created by Solopg" $F drop loose --yes
 t "loose database left" [ "$(q -c "select count(*) from pg_database where datname='loose'")" = 1 ]
 t "loose role dropped" [ "$(q -c "select count(*) from pg_roles where rolname='loose'")" = 1 ]
 t "list row of an unregistered database" [ "$(row loose)" = "loose private - no" ]
@@ -160,7 +160,7 @@ q -c 'create role "x/e touch /tmp/pwned #" login'
 q -c 'create database hostile owner "x/e touch /tmp/pwned #"'
 refuse "unexpose with a hostile owner" "not a name Solopg can manage" $F unexpose hostile
 refuse "expose with a hostile owner" "not a name Solopg can manage" $F expose hostile
-refuse "drop with a hostile owner" "was not created by solopg" $F drop hostile --yes
+refuse "drop with a hostile owner" "was not created by Solopg" $F drop hostile --yes
 t "pwned was created" [ ! -e /tmp/pwned ]
 t "pigsty.yml changed" cmp /root/pigsty/pigsty.yml /src/test/fixtures/pigsty.yml
 t "hostile database is gone" [ "$(q -c "select count(*) from pg_database where datname='hostile'")" = 1 ]

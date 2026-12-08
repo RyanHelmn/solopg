@@ -26,8 +26,6 @@ const SECTIONS: { title: string; fields: Field[] }[] = [
         key: "PRIVATE_HOST",
         label: "Private address",
         help: "The address your apps use on the private network. It goes into every private connection string.",
-        warning:
-          "Saving restarts the Solopg API and dashboard. A wrong value cuts the dashboard off from the API until it is corrected on the server.",
       },
       {
         key: "PUBLIC_HOST",

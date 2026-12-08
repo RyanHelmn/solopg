@@ -67,7 +67,7 @@ describe("proxyRequest", () => {
   it("returns 502 when the conf file is missing", async () => {
     const res = await proxyRequest(new Request("http://localhost/api/status", { headers: { host: "localhost:4400" } }), ["status"], "/nonexistent/solopg.conf");
     expect(res.status).toBe(502);
-    expect(await res.json()).toEqual({ message: "solopg is not set up on this server" });
+    expect(await res.json()).toEqual({ message: "Solopg is not set up on this server." });
   });
 
   it("returns no target when keys are missing", async () => {
@@ -76,7 +76,7 @@ describe("proxyRequest", () => {
     expect(await readApiTarget(path)).toBeNull();
   });
 
-  it("forwards to the host and port from the conf only", async () => {
+  it("forwards to loopback on the port from the conf only", async () => {
     const res = await proxyRequest(
       new Request("http://localhost/api/databases?x=1", {
         method: "POST",
@@ -120,16 +120,16 @@ describe("proxyRequest", () => {
     await writeFile(path, "PRIVATE_HOST=127.0.0.1\nAPI_PORT=1\n");
     const res = await proxyRequest(local("http://localhost/api/databases"), ["databases"], path);
     expect(res.status).toBe(502);
-    expect(await res.json()).toEqual({ message: "the solopg API is not reachable" });
+    expect(await res.json()).toEqual({ message: "The Solopg API is not reachable." });
   });
 
   it("reads the conf once and ignores later changes", async () => {
     const path = join(await mkdtemp(join(tmpdir(), "solopg-web-")), "solopg.conf");
     expect(await getApiTarget(path)).toBeNull();
     await writeFile(path, "PRIVATE_HOST=10.0.0.1\nAPI_PORT=8080\n");
-    expect(await getApiTarget(path)).toEqual({ host: "10.0.0.1", port: 8080 });
+    expect(await getApiTarget(path)).toEqual({ host: "127.0.0.1", port: 8080 });
     await writeFile(path, "PRIVATE_HOST=10.0.0.2\nAPI_PORT=9090\n");
-    expect(await getApiTarget(path)).toEqual({ host: "10.0.0.1", port: 8080 });
+    expect(await getApiTarget(path)).toEqual({ host: "127.0.0.1", port: 8080 });
   });
 
   it("cannot be steered to another host by a crafted path", async () => {

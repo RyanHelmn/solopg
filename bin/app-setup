@@ -54,12 +54,6 @@ if [ ! -f $ENVF ]; then
   mv $ENVF.new $ENVF
 else
   [ -n "$have" ] || { echo "$ENVF exists but the $ROLE role does not: move $ENVF away and re-run"; exit 1; }
-  if grep -qE '^(BETTER_AUTH_URL|WEB_ORIGIN)=' $ENVF; then
-    rm -f $ENVF.new
-    (umask 027; grep -vE '^(BETTER_AUTH_URL|WEB_ORIGIN)=' $ENVF > $ENVF.new || [ $? -eq 1 ])
-    chgrp solopg $ENVF.new
-    mv $ENVF.new $ENVF
-  fi
 fi
 P -d solopg <<<"set client_min_messages = warning; grant connect on database solopg to $ROLE; create schema if not exists api; alter schema api owner to $ROLE"
 
@@ -70,9 +64,9 @@ HBA="user: $ROLE ,db: solopg ,addr: localhost"
     pigsty_one_pg_hba_list
     cp -p pigsty.yml pigsty.yml.solopg.bak
     hba_add pg_hba_rules "{ $HBA ,auth: pwd ,title: 'solopg: api to its own database' ,order: 500 }"
-    pigsty_apply "setup-app" ./pgsql.yml -l "$CLUSTER" -t pg_hba,pg_reload
+    pigsty_apply "app-setup" ./pgsql.yml -l "$CLUSTER" -t pg_hba,pg_reload
   fi
-  grep -qE "^host +solopg +$ROLE +" /pg/data/pg_hba.conf || { echo "setup-app: /pg/data/pg_hba.conf has no rule letting $ROLE into solopg: check the playbook output"; exit 1; }
+  grep -qE "^host +solopg +$ROLE +" /pg/data/pg_hba.conf || { echo "app-setup: /pg/data/pg_hba.conf has no rule letting $ROLE into solopg: check the playbook output"; exit 1; }
 )
 
 (set -a; . $ENVF; cd $APP && pnpm --filter @solopg/api migrate)
@@ -90,7 +84,7 @@ systemctl enable solopg-api solopg-web
 systemctl restart solopg-api solopg-web
 ok=
 for _ in $(seq 30); do
-  if systemctl is-active --quiet solopg-api && systemctl is-active --quiet solopg-web && curl -fsS -m 3 -o /dev/null "http://$PRIVATE_HOST:$API_PORT/health"; then ok=1; break; fi
+  if systemctl is-active --quiet solopg-api && systemctl is-active --quiet solopg-web && curl -fsS -m 3 -o /dev/null "http://127.0.0.1:$API_PORT/health"; then ok=1; break; fi
   sleep 1
 done
 [ -n "$ok" ] || { echo "the API or dashboard did not come up:"; journalctl -u solopg-api -u solopg-web -n 30 --no-pager; exit 1; }

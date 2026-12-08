@@ -14,19 +14,19 @@ fi
 if bash "$SRC/bin/detect" >/dev/null 2>&1; then
   echo "Pigsty found"
 elif [ -f "$HOME/pigsty/pigsty.yml" ] && [ ! -e /pg/data/PG_VERSION ]; then
-  echo "A Pigsty install was started in $HOME/pigsty and did not finish: run 'cd $HOME/pigsty && ./bootstrap && ./configure && ./deploy.yml' from the step that failed, then re-run install.sh. Nothing was changed."
+  echo "A Pigsty install was started in $HOME/pigsty and did not finish: run 'cd $HOME/pigsty && ./bootstrap && ./configure && ./deploy.yml' from the step that failed, then re-run install.sh. Nothing changed."
   exit 1
 elif id postgres >/dev/null 2>&1 || [ -e /usr/pgsql ] || [ -n "$(pg_lsclusters 2>/dev/null || true)" ] || pgrep -x postgres >/dev/null 2>&1; then
-  echo "PostgreSQL is on this server but Pigsty was not found (or is not running). Solopg only works on a Pigsty server. Nothing was changed."
+  echo "PostgreSQL is on this server but Pigsty was not found (or is not running). Solopg only works on a Pigsty server. Nothing changed."
   exit 1
 else
   echo "Neither PostgreSQL nor Pigsty is on this server."
   echo "This will install the latest Pigsty (curl -fsSL https://repo.pigsty.io/get | bash, then bootstrap, configure and deploy in ~/pigsty)."
-  ( : </dev/tty ) 2>/dev/null || { echo "no terminal to confirm on: nothing done"; exit 1; }
+  ( : </dev/tty ) 2>/dev/null || { echo "no terminal to confirm on: nothing changed"; exit 1; }
   read -rp "Install Pigsty now? [y/N]: " a </dev/tty
-  [ "$a" = y ] || { echo "not confirmed: nothing done"; exit 1; }
+  [ "$a" = y ] || { echo "not confirmed: nothing changed"; exit 1; }
   IP=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "src") { print $(i+1); exit }}' || true)
-  curl -fsSL https://repo.pigsty.io/get | bash || { echo "could not download Pigsty: nothing else was done"; exit 1; }
+  curl -fsSL https://repo.pigsty.io/get | bash || { echo "could not download Pigsty: nothing else changed"; exit 1; }
   cd "$HOME/pigsty" || { echo "$HOME/pigsty is missing after the Pigsty download"; exit 1; }
   ./bootstrap </dev/null || { echo "Pigsty bootstrap failed: see the output above, then re-run install.sh"; exit 1; }
   ./configure -n -g ${IP:+-i "$IP"} </dev/null || { echo "Pigsty configure failed: see the output above, then re-run install.sh"; exit 1; }

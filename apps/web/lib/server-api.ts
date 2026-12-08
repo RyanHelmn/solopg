@@ -22,7 +22,7 @@ export async function getAccountExists(): Promise<boolean | null> {
   return data.accountExists;
 }
 
-export type SessionState =
+type SessionState =
   | { state: "unreachable" }
   | { state: "anonymous" }
   | { state: "signed-in"; email: string };

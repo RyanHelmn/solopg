@@ -5,16 +5,16 @@ import { AppModule } from "./app.module.js";
 import { AuthService } from "./auth/auth.service.js";
 import { mountAuth } from "./auth/mount-auth.js";
 import { ENV, type Env } from "./startup/env.js";
-import { readListenAddress } from "./startup/solopg-conf.js";
+import { readApiPort } from "./startup/solopg-conf.js";
 
 async function bootstrap() {
-  const { host, port } = readListenAddress("/etc/solopg.conf");
+  const port = readApiPort("/etc/solopg.conf");
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { bodyParser: false });
   app.enableShutdownHooks();
   app.enableCors({ origin: app.get<Env>(ENV).webOrigin, credentials: true });
   mountAuth(app, app.get(AuthService).auth);
   app.useBodyParser("json");
-  await app.listen(port, host);
+  await app.listen(port, "127.0.0.1");
 }
 
 bootstrap().catch((error: unknown) => {

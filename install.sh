@@ -56,7 +56,9 @@ fi
 echo
 HOST=$(sed -n 's/^DASHBOARD_HOST=//p' $CONF)
 WEB=$(sed -n 's/^WEB_PORT=//p' $CONF)
-if [ -n "$HOST" ]; then
+if [[ "$HOST" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then
+  echo "Open the dashboard at http://$HOST"
+elif [ -n "$HOST" ]; then
   echo "Open the dashboard at https://$HOST"
 else
   echo "Open the dashboard at http://localhost:$WEB"

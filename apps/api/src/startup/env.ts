@@ -15,7 +15,8 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env, confPath = "/et
   const secret = source.BETTER_AUTH_SECRET ?? "";
   if (secret.length < 32) throw new Error("BETTER_AUTH_SECRET must be set and at least 32 characters");
   const host = readDashboardHost(confPath);
-  const origin = host ? `https://${host}` : `http://localhost:${readWebPort(confPath)}`;
+  const scheme = /^\d+(\.\d+){3}$/.test(host) ? "http" : "https";
+  const origin = host ? `${scheme}://${host}` : `http://localhost:${readWebPort(confPath)}`;
   return {
     databaseUrl: source.DATABASE_URL,
     secret,

@@ -7,7 +7,9 @@ H=${DASHBOARD_HOST:-}
 E=${DASHBOARD_EMAIL:-}
 [[ "$H" =~ ^[A-Za-z0-9.-]*$ ]] || { echo "DASHBOARD_HOST is not a hostname: nothing done"; exit 1; }
 [[ "$WEB_PORT" =~ ^[0-9]+$ ]] || { echo "WEB_PORT must be a number: nothing done"; exit 1; }
-if [ -n "$H" ]; then
+IPM=0
+[[ "$H" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] && IPM=1
+if [ -n "$H" ] && [ $IPM = 0 ]; then
   [ -n "$E" ] || { echo "no email configured for Let's Encrypt: solopg config set DASHBOARD_EMAIL <email>"; exit 1; }
   [[ "$E" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]] || { echo "DASHBOARD_EMAIL is not an email address: nothing done"; exit 1; }
 fi
@@ -16,8 +18,12 @@ cd "$PIGSTY_HOME"
 
 NEW=$(mktemp)
 ENTRY=
-[ -z "$H" ] || ENTRY="solopg : { domain: $H ,endpoint: \"127.0.0.1:$WEB_PORT\" ,certbot: solopg ,enforce_https: true }"
-EMAIL=$E ENTRY=$ENTRY WANT=$H awk '
+CERT=
+if [ -z "$H" ]; then :
+elif [ $IPM = 1 ]; then ENTRY="solopg : { domain: $H ,endpoint: \"127.0.0.1:$WEB_PORT\" }"
+else ENTRY="solopg : { domain: $H ,endpoint: \"127.0.0.1:$WEB_PORT\" ,certbot: solopg ,enforce_https: true }"; CERT=$E
+fi
+EMAIL=$CERT ENTRY=$ENTRY WANT=$H awk '
   NR == FNR {
     if (/^ *infra_portal: *(#.*)?$/) { match($0, /^ */); ind = RLENGTH; f = 1 }
     else if (f && !/^ *(#.*)?$/) { match($0, /^ */); if (RLENGTH > ind) cind = RLENGTH; f = 0 }
@@ -25,12 +31,12 @@ EMAIL=$E ENTRY=$ENTRY WANT=$H awk '
   }
   /^ *infra_portal: *(#.*)?$/ {
     inb = 1
-    if (ENVIRON["WANT"] != "") printf "%*scertbot_email: %s\n", ind, "", ENVIRON["EMAIL"]
+    if (ENVIRON["EMAIL"] != "") printf "%*scertbot_email: %s\n", ind, "", ENVIRON["EMAIL"]
     print
     if (ENVIRON["WANT"] != "") printf "%*s%s\n", cind ? cind : ind + 2, "", ENVIRON["ENTRY"]
     next
   }
-  ENVIRON["WANT"] != "" && /^ *certbot_email:/ { match($0, /^ */); if (RLENGTH == ind) next }
+  ENVIRON["EMAIL"] != "" && /^ *certbot_email:/ { match($0, /^ */); if (RLENGTH == ind) next }
   inb && /^ *(#.*)?$/ { print; next }
   inb { match($0, /^ */); if (RLENGTH <= ind) inb = 0; else if ($0 ~ /^ *solopg *:/) next }
   { print }
@@ -38,6 +44,11 @@ EMAIL=$E ENTRY=$ENTRY WANT=$H awk '
 
 served() {
   local c L
+  if [ $IPM = 1 ]; then
+    c=$(curl -fsI -m 5 -H "Host: $H" http://127.0.0.1/ 2>/dev/null) || return 1
+    grep -qF "frame-ancestors 'none'; object-src 'none'; base-uri 'none'" <<<"$c"
+    return
+  fi
   c=$(openssl s_client -connect 127.0.0.1:443 -servername "$H" -verify_return_error -verify_hostname "$H" </dev/null 2>/dev/null | openssl x509 2>/dev/null) || return 1
   [ -n "$c" ] || return 1
   openssl x509 -noout -checkend 86400 <<<"$c" >/dev/null || return 1
@@ -48,14 +59,18 @@ served() {
 
 CHANGED=0
 cmp -s "$NEW" pigsty.yml || CHANGED=1
+URL=https://$H
+PORTS="80 443"
+WHY=", or Let's Encrypt and visitors cannot reach this server"
+if [ $IPM = 1 ]; then URL=http://$H; PORTS=80; WHY=", or visitors cannot reach this server"; fi
 if [ -n "$H" ]; then
-  if [ $CHANGED = 0 ] && served; then rm -f "$NEW"; echo "dashboard already set up at https://$H: nothing changed"; exit 0; fi
+  if [ $CHANGED = 0 ] && served; then rm -f "$NEW"; echo "dashboard already set up at $URL: nothing changed"; exit 0; fi
   case "$(yml_get node_firewall_mode)" in off|none) ;; *)
     FWL=$(grep -m1 -E '^ *node_firewall_public_port:' pigsty.yml || true)
     if [ -n "$FWL" ]; then
       HAVE=",$(sed -E 's/^[^[]*\[([^]]*)\].*/\1/' <<<"$FWL" | tr -d ' '),"
-      for p in 80 443; do
-        case "$HAVE" in *",$p,"*) ;; *) echo "port $p is not in node_firewall_public_port in pigsty.yml: add it and run ./node.yml -t node_firewall, or Let's Encrypt and visitors cannot reach this server" ;; esac
+      for p in $PORTS; do
+        case "$HAVE" in *",$p,"*) ;; *) echo "port $p is not in node_firewall_public_port in pigsty.yml: add it and run ./node.yml -t node_firewall$WHY" ;; esac
       done
     fi ;;
   esac
@@ -67,12 +82,18 @@ cp -p pigsty.yml pigsty.yml.solopg.bak
 cat "$NEW" > pigsty.yml; rm -f "$NEW"
 [ -n "$H" ] || rm -f /etc/nginx/conf.d/solopg.conf
 apply() {
-  ./infra.yml -t nginx_config,nginx_launch && { [ -z "$H" ] || ./infra.yml -t nginx_certbot,nginx_reload -e certbot_sign=true; }
+  ./infra.yml -t nginx_config,nginx_cert,nginx_launch && { [ -z "$H" ] || [ $IPM = 1 ] || ./infra.yml -t nginx_certbot,nginx_reload -e certbot_sign=true; }
 }
 pigsty_apply "setup-dashboard" apply
 systemctl restart solopg-api solopg-web
 
-if [ -n "$H" ]; then
+if [ $IPM = 1 ]; then
+  served || { echo "setup-dashboard: Nginx is not serving the dashboard at http://$H. Your settings were kept: check 'journalctl -u nginx' and 'systemctl status solopg-web', then re-run 'solopg setup-dashboard'"; exit 1; }
+  echo "the dashboard is at http://$H"
+  echo "this address is not encrypted: your sign-in password and the database passwords it shows can be read on the way. For HTTPS, point a hostname at this server, then run 'solopg config set DASHBOARD_HOST <hostname>', 'solopg config set DASHBOARD_EMAIL <email>' and 'solopg setup-dashboard'"
+  echo "signing in through an SSH tunnel no longer works while an address is set: to go back, run 'solopg config set DASHBOARD_HOST '' then 'solopg setup-dashboard'"
+  echo "port 80 also serves Pigsty's own pages, such as Grafana: change their default passwords"
+elif [ -n "$H" ]; then
   served || { echo "setup-dashboard: Nginx is not presenting a valid Let's Encrypt certificate for $H: check that its DNS record points at this server and that port 80 is open to the internet. Your settings were kept: re-running 'solopg setup-dashboard' will finish once that is right"; exit 1; }
   echo "the dashboard is at https://$H"
   echo "signing in through an SSH tunnel no longer works while a hostname is set: to go back, run 'solopg config set DASHBOARD_HOST '' then 'solopg setup-dashboard'"

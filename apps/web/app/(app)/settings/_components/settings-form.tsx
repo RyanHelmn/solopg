@@ -39,13 +39,14 @@ const SECTIONS: { title: string; fields: Field[] }[] = [
     fields: [
       {
         key: "DASHBOARD_HOST",
-        label: "Dashboard hostname",
+        label: "Dashboard address",
         readOnly: true,
         empty: "Not set: the dashboard is reached through an SSH tunnel",
         help: (
           <>
-            The hostname the dashboard is served at over HTTPS. Change it on the server with{" "}
-            <code className="font-mono">solopg config set DASHBOARD_HOST &lt;hostname&gt;</code>, then run{" "}
+            Where the dashboard is served: an IP address for plain HTTP, or a hostname for HTTPS. Change it on the server
+            with{" "}
+            <code className="font-mono">solopg config set DASHBOARD_HOST &lt;hostname or IP&gt;</code>, then run{" "}
             <code className="font-mono">solopg setup-dashboard</code>.
           </>
         ),

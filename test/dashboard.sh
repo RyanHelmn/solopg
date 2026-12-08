@@ -22,7 +22,17 @@ echo "infra.yml $*" >> /root/calls
 if [ -f .fail_once ]; then rm .fail_once; echo boom; exit 1; fi
 case "$*" in *certbot_sign=true*) if grep -q '^ *solopg :' pigsty.yml && [ ! -e /root/nocert ]; then cp /root/tls/good.crt /root/served.crt; fi ;; esac
 P
-chmod +x /usr/local/bin/systemctl /usr/local/bin/systemd-run /usr/local/bin/openssl infra.yml
+cat > /usr/local/bin/curl <<'P'
+#!/bin/bash
+H=
+while [ $# -gt 0 ]; do case "$1" in -H) H=${2#Host: }; shift ;; esac; shift; done
+echo "curl $H" >> /root/curls
+echo "HTTP/1.1 200 OK"
+if [ ! -e /root/nohdr ] && grep -q "domain: $H ," /root/pigsty/pigsty.yml; then
+  echo "Content-Security-Policy: default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'"
+fi
+P
+chmod +x /usr/local/bin/curl /usr/local/bin/systemctl /usr/local/bin/systemd-run /usr/local/bin/openssl infra.yml
 fresh() { cp /src/test/fixtures/pigsty.yml pigsty.yml; rm -f pigsty.yml.solopg.bak; }
 fresh
 printf 'PIGSTY_HOME=/root/pigsty\nCLUSTER=pg-meta\nPRIVATE_HOST=10.0.0.2\nPUBLIC_HOST=\nPG_PORT=5432\nPOOLER_PORT=6432\nAPI_PORT=4400\nWEB_PORT=4401\nDASHBOARD_HOST=\nDASHBOARD_EMAIL=\n' > /etc/solopg.conf
@@ -63,7 +73,7 @@ grep -qx '    certbot_email: me+solopg@example.com' pigsty.yml || { echo "FAIL: 
 grep -q 'pgadmin : ' pigsty.yml || { echo "FAIL: other portal entries lost"; exit 1; }
 [ "$(grep -c 'solopg :' pigsty.yml)" = 1 ] || { echo "FAIL: entry duplicated"; exit 1; }
 grep -q "the dashboard is at https://$D" <<<"$out" || { echo "FAIL: no address printed"; exit 1; }
-grep -q 'nginx_config,nginx_launch' /root/calls || { echo "FAIL: nginx not configured"; exit 1; }
+grep -q 'nginx_config,nginx_cert,nginx_launch' /root/calls || { echo "FAIL: nginx not configured"; exit 1; }
 grep -q 'nginx_certbot,nginx_reload -e certbot_sign=true' /root/calls || { echo "FAIL: certbot not run"; exit 1; }
 grep -qx 'systemctl restart solopg-api solopg-web' /root/calls || { echo "FAIL: services not restarted"; exit 1; }
 grep -q 'node_firewall_public_port' <<<"$out" && { echo "FAIL: firewall warning although 80 and 443 are open"; exit 1; }
@@ -145,4 +155,55 @@ sed -i -E 's/^      (home|pgadmin|#minio) /        \1 /' pigsty.yml
 rm -f /root/served.crt
 $PP setup-dashboard >/dev/null
 grep -qxF "        solopg : { domain: $D ,endpoint: \"127.0.0.1:4402\" ,certbot: solopg ,enforce_https: true }" pigsty.yml || { echo "FAIL: entry not at the children's indent"; exit 1; }
+echo "--- 13 an IP address is served over plain http"
+fresh
+: > /root/calls; rm -f /root/served.crt
+I=203.0.113.7
+$PP config set DASHBOARD_EMAIL '' >/dev/null
+$PP config set DASHBOARD_HOST $I >/dev/null
+out=$($PP setup-dashboard); echo "$out"
+grep -qxF "      solopg : { domain: $I ,endpoint: \"127.0.0.1:4402\" }" pigsty.yml || { echo "FAIL: ip entry missing"; exit 1; }
+grep -q 'certbot: solopg\|enforce_https' pigsty.yml && { echo "FAIL: certbot or enforce_https in the ip entry"; exit 1; }
+cmp -s pigsty.yml /src/test/fixtures/pigsty.yml && { echo "FAIL: nothing written"; exit 1; }
+diff <(grep -v 'solopg :' pigsty.yml) /src/test/fixtures/pigsty.yml >/dev/null || { echo "FAIL: ip mode changed more than the entry"; exit 1; }
+[ "$(calls)" = 1 ] || { echo "FAIL: not exactly one playbook step"; exit 1; }
+grep -q 'nginx_config,nginx_cert,nginx_launch' /root/calls || { echo "FAIL: wrong tags"; exit 1; }
+grep -q certbot /root/calls && { echo "FAIL: certbot step ran"; exit 1; }
+grep -q "the dashboard is at http://$I" <<<"$out" || { echo "FAIL: no address printed"; exit 1; }
+grep -q 'not encrypted' <<<"$out" || { echo "FAIL: no warning"; exit 1; }
+grep -q 'SSH tunnel no longer works' <<<"$out" || { echo "FAIL: no tunnel warning"; exit 1; }
+echo "--- 13b second run changes nothing"
+cp pigsty.yml /root/pigsty.before; N=$(calls)
+out=$($PP setup-dashboard); echo "$out"
+grep -q 'nothing changed' <<<"$out" || { echo "FAIL: second run changed something"; exit 1; }
+cmp pigsty.yml /root/pigsty.before || { echo "FAIL: second run edited pigsty.yml"; exit 1; }
+[ "$(calls)" = "$N" ] || { echo "FAIL: playbook ran again"; exit 1; }
+echo "--- 13c no dashboard header means failure, settings kept"
+touch /root/nohdr
+if out=$($PP setup-dashboard 2>&1); then echo "FAIL: accepted a server that is not the dashboard"; exit 1; fi
+grep -q 'not serving the dashboard at http://' <<<"$out" || { echo "FAIL: wrong message: $out"; exit 1; }
+grep -q 'settings were kept' <<<"$out" || { echo "FAIL: no kept message"; exit 1; }
+grep -q "domain: $I ," pigsty.yml || { echo "FAIL: settings not kept"; exit 1; }
+rm /root/nohdr
+echo "--- 13d a firewall without port 80 is reported, 443 is not"
+sed -i 's/\[22, 80, 443, 5432\]/[22, 5432]/' pigsty.yml
+touch /root/nohdr
+out=$($PP setup-dashboard 2>&1 || true)
+rm /root/nohdr
+grep -q 'port 80 is not in node_firewall_public_port' <<<"$out" || { echo "FAIL: no port 80 message"; exit 1; }
+grep -q 'port 443' <<<"$out" && { echo "FAIL: port 443 mentioned"; exit 1; }
+echo "--- 13e switching to a hostname and back rewrites the entry"
+fresh
+$PP config set DASHBOARD_HOST $I >/dev/null
+$PP setup-dashboard >/dev/null
+$PP config set DASHBOARD_HOST $D >/dev/null
+$PP config set DASHBOARD_EMAIL me+solopg@example.com >/dev/null
+out=$($PP setup-dashboard); echo "$out"
+grep -qxF "      solopg : { domain: $D ,endpoint: \"127.0.0.1:4402\" ,certbot: solopg ,enforce_https: true }" pigsty.yml || { echo "FAIL: hostname entry missing"; exit 1; }
+[ "$(grep -c 'solopg :' pigsty.yml)" = 1 ] || { echo "FAIL: entry duplicated"; exit 1; }
+grep -qx '    certbot_email: me+solopg@example.com' pigsty.yml || { echo "FAIL: certbot_email missing"; exit 1; }
+$PP config set DASHBOARD_HOST $I >/dev/null
+$PP setup-dashboard >/dev/null
+grep -qxF "      solopg : { domain: $I ,endpoint: \"127.0.0.1:4402\" }" pigsty.yml || { echo "FAIL: ip entry not restored"; exit 1; }
+[ "$(grep -c 'solopg :' pigsty.yml)" = 1 ] || { echo "FAIL: entry duplicated"; exit 1; }
 echo ALL PASSED

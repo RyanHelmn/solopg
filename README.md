@@ -14,7 +14,7 @@ It doesn't run PostgreSQL itself. [Pigsty](https://pigsty.io) does that. Solopg 
 - `solopg branch shop dev` copies `shop` into `shop_dev`. The branch gets separate credentials, so it can't touch its parent, and you can re-copy it from the parent whenever it goes stale.
 - Connection strings come pooled and direct, as `.env` lines, full URLs or separate fields. Passwords are stored encrypted on the server.
 - Every database is private until you expose it, one at a time, over TLS.
-- The dashboard does all of this in a browser. It sits behind a sign-in and you reach it through an SSH tunnel.
+- The dashboard does all of this in a browser. It sits behind a sign-in. You reach it by the server's IP address, by a hostname over HTTPS, or through an SSH tunnel.
 - Databases that were there before Solopg can be adopted, then branched like the rest.
 
 ## Requirements
@@ -34,7 +34,7 @@ The installer works through four steps:
 1. It looks for Pigsty, and installs it if you say yes.
 2. It installs the `solopg` command and asks for the server's addresses and ports.
 3. It sets up pooled connections. If you give it a hostname and a certificate, it sets up public access too.
-4. It installs the API and dashboard as two services, then prints the dashboard address and the setup code. If you gave a dashboard hostname, it sets up HTTPS first.
+4. It installs the API and dashboard as two services, then prints the dashboard address and the setup code. If you gave a dashboard address, it sets that up first.
 
 ## Use it
 
@@ -50,9 +50,16 @@ solopg drop shop_dev            # asks you to type the name first
 
 ### Dashboard
 
-There are two ways to reach it.
+There are three ways to reach it.
 
-**HTTPS on a hostname.** Point a DNS record for the hostname at the server and open ports 80 and 443. Pigsty's Nginx then serves the dashboard with a Let's Encrypt certificate. Answer the installer's hostname and email questions, or set them yourself:
+**IP address.** This is the default. Pigsty's Nginx serves the dashboard at `http://<server-ip>` on port 80, with no DNS record and no certificate. The connection is not encrypted, so your sign-in password and the database passwords the dashboard shows can be read on the way. Use it for a first look or on a network you trust. Open port 80 if the server has a firewall. To set it yourself:
+
+```bash
+solopg config set DASHBOARD_HOST 203.0.113.7
+solopg setup-dashboard
+```
+
+**HTTPS on a hostname.** This is the one to use for real work. Point a DNS record for the hostname at the server and open ports 80 and 443. Nginx then serves the dashboard with a Let's Encrypt certificate. Answer the installer's address and email questions, or set them yourself:
 
 ```bash
 solopg config set DASHBOARD_HOST solopg.example.com
@@ -60,11 +67,11 @@ solopg config set DASHBOARD_EMAIL you@example.com
 solopg setup-dashboard
 ```
 
-Run `solopg setup-dashboard` again after changing the dashboard's port. To go back to the tunnel, clear the hostname with `solopg config set DASHBOARD_HOST ''` and run it again.
+Run `solopg setup-dashboard` again after changing the dashboard's port. To go back to the tunnel, clear the address with `solopg config set DASHBOARD_HOST ''` and run it again.
 
-While a hostname is set, signing in through an SSH tunnel no longer works. Ports 80 and 443 also serve Pigsty's own pages, such as Grafana, so change their default passwords.
+While an address is set, signing in through an SSH tunnel no longer works. Ports 80 and 443 also serve Pigsty's own pages, such as Grafana, so change their default passwords.
 
-**SSH tunnel.** This is the default. The dashboard only listens on the server's loopback address, so open a tunnel from your machine first:
+**SSH tunnel only.** Answer `none` to the installer's address question. The dashboard only listens on the server's loopback address, so open a tunnel from your machine first:
 
 ```bash
 ssh -L 4401:127.0.0.1:4401 root@your-server

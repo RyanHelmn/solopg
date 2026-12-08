@@ -31,7 +31,7 @@ const sent = (fetchMock: ReturnType<typeof setup>) =>
 describe("SettingsForm", () => {
   it("shows an unset dashboard hostname and keeps the port editable", () => {
     setup({ ...config, DASHBOARD_HOST: "", DASHBOARD_EMAIL: "ops@example.test" });
-    expect(screen.getByText("Dashboard hostname")).toBeInTheDocument();
+    expect(screen.getByText("Dashboard address")).toBeInTheDocument();
     expect(screen.getByText("ops@example.test")).toBeInTheDocument();
     expect(screen.queryByLabelText("Certificate email")).not.toBeInTheDocument();
     expect(screen.getByText(/Not set: the dashboard is reached through an SSH tunnel/)).toBeInTheDocument();

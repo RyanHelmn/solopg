@@ -20,7 +20,7 @@ solopg: create, branch and share Postgres databases on a Pigsty server you own
   solopg unexpose <database>         make it private again
   solopg setup-pooler                make pooled connections work for new databases  (run as root)
   solopg setup-public                install a TLS certificate and open the ports for public access  (run as root)
-  solopg setup-dashboard             serve the dashboard at https://<DASHBOARD_HOST>, or tunnel only when blank  (run as root)
+  solopg setup-dashboard             serve the dashboard at http://<ip> or https://<hostname>, or tunnel only when blank  (run as root)
   solopg setup-code                  show the code the sign-up page asks for  (run as root)
   solopg migrate <name>              copy a Neon database onto this server   (--refresh to re-copy, --yes to skip the question)
   solopg update                      install the latest Solopg from GitHub  (run as root)
@@ -49,10 +49,12 @@ case "$cmd" in
     valid_port "$API" || { echo "invalid value" >&2; exit 1; }; API=$((10#$API))
     WEB=$(ask "Port for the Solopg dashboard" "${WEB_PORT:-4401}")
     valid_port "$WEB" || { echo "invalid value" >&2; exit 1; }; WEB=$((10#$WEB))
-    DH=$(ask "Hostname for the dashboard over HTTPS, blank to use an SSH tunnel" "${DASHBOARD_HOST:-}")
+    DIP=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "src") { print $(i+1); exit }}' || true)
+    DH=$(ask "Address for the dashboard: this server's IP for http, a hostname for https, or none for an SSH tunnel only" "${DASHBOARD_HOST:-$DIP}")
+    [ "$DH" != none ] || DH=
     [[ "$DH" =~ ^[A-Za-z0-9.-]*$ ]] || { echo "invalid value" >&2; exit 1; }
     DE=${DASHBOARD_EMAIL:-}
-    if [ -n "$DH" ]; then
+    if [ -n "$DH" ] && ! [[ "$DH" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then
       read -rp "Email for Let's Encrypt expiry notices [$DE]: " v </dev/tty; DE="${v:-$DE}"
       valid_email "$DE" || { echo "invalid value" >&2; exit 1; }
     fi

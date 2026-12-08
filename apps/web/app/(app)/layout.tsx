@@ -1,3 +1,4 @@
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import type { ReactNode } from "react";
 import { ErrorState } from "@/components/error-state";
@@ -16,5 +17,11 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
       </main>
     );
   }
-  return <AppShell email={session.email}>{children}</AppShell>;
+  const host = (await headers()).get("host") ?? "";
+  const unencrypted = /^\d+(\.\d+){3}$/.test(host) && host !== "127.0.0.1";
+  return (
+    <AppShell email={session.email} unencrypted={unencrypted}>
+      {children}
+    </AppShell>
+  );
 }

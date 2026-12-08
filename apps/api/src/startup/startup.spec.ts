@@ -61,6 +61,10 @@ describe("loadEnv", () => {
     expect(loadEnv(good, hosted).webOrigin).toBe("https://dash.example.com");
   });
 
+  it("uses plain http when DASHBOARD_HOST is an IP address", () => {
+    expect(loadEnv(good, confFile("WEB_PORT=4401\nDASHBOARD_HOST=203.0.113.7\n")).webOrigin).toBe("http://203.0.113.7");
+  });
+
   it("treats an empty DASHBOARD_HOST as local and rejects a host that is not a plain hostname", () => {
     expect(loadEnv(good, confFile("WEB_PORT=4401\nDASHBOARD_HOST=\n")).webOrigin).toBe("http://localhost:4401");
     for (const host of ["https://dash.example.com", "dash.example.com/x", "a b", "dash.example.com:8443"]) {

@@ -1,3 +1,6 @@
+import { resolve4 } from "node:dns/promises";
+import { isIPv4 } from "node:net";
+import { networkInterfaces } from "node:os";
 import { ForbiddenException, Injectable } from "@nestjs/common";
 import { SolopgCliService } from "../cli/solopg-cli.service.js";
 
@@ -7,6 +10,16 @@ export class SettingsService {
 
   async get(): Promise<Record<string, string>> {
     return parseSettings(await this.cli.run(["config"]));
+  }
+
+  resolve4 = (host: string) => resolve4(host);
+
+  async publicDns(): Promise<{ host: string; addresses: string[]; pointsHere: boolean }> {
+    const host = (await this.get()).PUBLIC_HOST ?? "";
+    if (!host) return { host, addresses: [], pointsHere: false };
+    const addresses = isIPv4(host) ? [host] : await this.resolve4(host).catch(() => []);
+    const own = Object.values(networkInterfaces()).flatMap((list) => list ?? []).map(({ address }) => address);
+    return { host, addresses, pointsHere: addresses.some((address) => own.includes(address)) };
   }
 
   async set(key: string, value: string): Promise<Record<string, string>> {

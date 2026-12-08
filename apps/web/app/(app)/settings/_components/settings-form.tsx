@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useUpdateSettings } from "../_hooks/use-update-settings";
+import { PublicHostStatus } from "./public-host-status";
 import { settingsSchema } from "./setting-schema";
 import { TunnelDialog } from "./tunnel-dialog";
 
@@ -205,6 +206,7 @@ export function SettingsForm({ config }: { config: Record<string, string> }) {
                           </p>
                         )}
                       </div>
+                      {key === "PUBLIC_HOST" && config.PUBLIC_HOST && <PublicHostStatus />}
                     </div>
                   </div>
                 );

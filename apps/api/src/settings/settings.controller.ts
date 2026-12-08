@@ -11,6 +11,11 @@ export class SettingsController {
     return this.settings.get();
   }
 
+  @Get("public-dns")
+  publicDns() {
+    return this.settings.publicDns();
+  }
+
   @Patch()
   set(@Body() body: UpdateSettingDto) {
     return this.settings.set(body.key, body.value);

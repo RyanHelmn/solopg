@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "@jest/globals";
 import type { INestApplication } from "@nestjs/common";
 import request from "supertest";
 import { createTestApp } from "../testing/create-test-app.js";
+import { SettingsService } from "./settings.service.js";
 
 const file = "PIGSTY_HOME=/root/pigsty\nCLUSTER=pg-meta\nAPI_PORT=4400\n";
 
@@ -20,6 +21,23 @@ describe("config routes", () => {
     const res = await request(app.getHttpServer()).get("/config").expect(200);
     expect(res.body).toEqual({ PIGSTY_HOME: "/root/pigsty", CLUSTER: "pg-meta", API_PORT: "4400" });
     expect(cli.run).toHaveBeenCalledWith(["config"]);
+  });
+
+  it.each([
+    [["127.0.0.1"], true],
+    [["203.0.113.9"], false],
+  ])("GET /config/public-dns says whether %j is this server", async (addresses, pointsHere) => {
+    cli.run.mockResolvedValue("PUBLIC_HOST=db.example.test\n");
+    app.get(SettingsService).resolve4 = async () => addresses;
+    const res = await request(app.getHttpServer()).get("/config/public-dns").expect(200);
+    expect(res.body).toEqual({ host: "db.example.test", addresses, pointsHere });
+  });
+
+  it("GET /config/public-dns reports no addresses when the lookup fails", async () => {
+    cli.run.mockResolvedValue("PUBLIC_HOST=db.example.test\n");
+    app.get(SettingsService).resolve4 = async () => Promise.reject(new Error("ENOTFOUND"));
+    const res = await request(app.getHttpServer()).get("/config/public-dns").expect(200);
+    expect(res.body).toEqual({ host: "db.example.test", addresses: [], pointsHere: false });
   });
 
   it("PATCH /config sets a key and returns the new settings", async () => {

@@ -7,12 +7,12 @@ import { SettingsForm } from "./settings-form";
 
 const config = { PIGSTY_HOME: "/root/pigsty", CLUSTER: "pg-meta", PUBLIC_HOST: "", PG_PORT: "5432", POOLER_PORT: "6432", API_PORT: "4400", WEB_PORT: "4401" };
 
-function setup() {
+function setup(values: Record<string, string> = config) {
   const fetchMock = vi.fn<typeof fetch>(async () => new Response("{}", { status: 200 }));
   vi.stubGlobal("fetch", fetchMock);
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <SettingsForm config={config} />
+      <SettingsForm config={values} />
     </QueryClientProvider>,
   );
   return fetchMock;
@@ -29,6 +29,23 @@ const sent = (fetchMock: ReturnType<typeof setup>) =>
   fetchMock.mock.calls.filter(([, init]) => init?.method === "PATCH").map(([, init]) => JSON.parse(init?.body as string).key);
 
 describe("SettingsForm", () => {
+  it("shows an unset dashboard hostname and keeps the port editable", () => {
+    setup({ ...config, DASHBOARD_HOST: "", DASHBOARD_EMAIL: "ops@example.test" });
+    expect(screen.getByText("Dashboard hostname")).toBeInTheDocument();
+    expect(screen.getByText("ops@example.test")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Certificate email")).not.toBeInTheDocument();
+    expect(screen.getByText(/Not set: the dashboard is reached through an SSH tunnel/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Dashboard port")).toBeInTheDocument();
+  });
+
+  it("makes the dashboard port read-only when the hostname is set", () => {
+    setup({ ...config, DASHBOARD_HOST: "dash.example.test" });
+    expect(screen.getByText("dash.example.test")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Dashboard port")).not.toBeInTheDocument();
+    expect(screen.getByText("4401")).toBeInTheDocument();
+    expect(screen.getByLabelText("API port")).toBeInTheDocument();
+  });
+
   it("saves only the fields that changed", async () => {
     const fetchMock = setup();
     const save = screen.getByRole("button", { name: "Save changes" });

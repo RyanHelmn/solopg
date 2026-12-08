@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 
 export const CONF_PATH = "/etc/solopg.conf";
 
-type ApiTarget = { host: string; port: number };
+type ApiTarget = { host: string; port: number; dashboardHost: string };
 
 export function parseConf(text: string): Record<string, string> {
   const values: Record<string, string> = {};
@@ -30,7 +30,8 @@ export async function readApiTarget(path = CONF_PATH): Promise<ApiTarget | null>
   } catch {
     return null;
   }
-  const port = Number(parseConf(text).API_PORT);
+  const conf = parseConf(text);
+  const port = Number(conf.API_PORT);
   if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
-  return { host: "127.0.0.1", port };
+  return { host: "127.0.0.1", port, dashboardHost: (conf.DASHBOARD_HOST ?? "").toLowerCase() };
 }

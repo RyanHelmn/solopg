@@ -20,6 +20,16 @@ export class SettingsService {
         `${key} is read from Pigsty and cannot be changed here. If the port changed in Pigsty, run 'solopg config set ${key} <port>' on the server`,
       );
     }
+    if (key === "DASHBOARD_HOST" || key === "DASHBOARD_EMAIL") {
+      throw new ForbiddenException(
+        `${key} is set on the server: run 'solopg config set ${key} <value>' then 'solopg setup-dashboard'`,
+      );
+    }
+    if (key === "WEB_PORT" && (await this.get()).DASHBOARD_HOST) {
+      throw new ForbiddenException(
+        "The dashboard port cannot be changed here while the dashboard has a public hostname. Run 'solopg config set WEB_PORT <port>' then 'solopg setup-dashboard' on the server",
+      );
+    }
     return parseSettings(await this.cli.run(["config", "set", key, value]));
   }
 }

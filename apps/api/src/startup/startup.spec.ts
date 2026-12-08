@@ -43,7 +43,29 @@ describe("loadEnv", () => {
       secret: good.BETTER_AUTH_SECRET,
       baseUrl: "http://localhost:4401",
       webOrigin: "http://localhost:4401",
+      setupCode: "",
     });
+  });
+
+  it("uses https and the dashboard host when DASHBOARD_HOST is set, and reads SETUP_CODE", () => {
+    const hosted = confFile("WEB_PORT=4401\nDASHBOARD_HOST=dash.example.com\n");
+    expect(loadEnv({ ...good, SETUP_CODE: "abc" }, hosted)).toMatchObject({
+      baseUrl: "https://dash.example.com",
+      webOrigin: "https://dash.example.com",
+      setupCode: "abc",
+    });
+  });
+
+  it("lowercases the dashboard host", () => {
+    const hosted = confFile("WEB_PORT=4401\nDASHBOARD_HOST=Dash.Example.COM\n");
+    expect(loadEnv(good, hosted).webOrigin).toBe("https://dash.example.com");
+  });
+
+  it("treats an empty DASHBOARD_HOST as local and rejects a host that is not a plain hostname", () => {
+    expect(loadEnv(good, confFile("WEB_PORT=4401\nDASHBOARD_HOST=\n")).webOrigin).toBe("http://localhost:4401");
+    for (const host of ["https://dash.example.com", "dash.example.com/x", "a b", "dash.example.com:8443"]) {
+      expect(() => loadEnv(good, confFile(`WEB_PORT=4401\nDASHBOARD_HOST=${host}\n`))).toThrow("DASHBOARD_HOST");
+    }
   });
 
   it("refuses a missing or short secret", () => {

@@ -41,14 +41,14 @@ const local = (url: string) => new Request(url, { headers: { host: "127.0.0.1:44
 describe("proxyRequest", () => {
   let upstream: Server;
   let confPath: string;
-  const seen: { url?: string; host?: string; method?: string; origin?: string; body: string }[] = [];
+  const seen: { url?: string; host?: string; method?: string; origin?: string; headers?: Record<string, string | string[] | undefined>; body: string }[] = [];
 
   beforeAll(async () => {
     upstream = createServer((req, res) => {
       let body = "";
       req.on("data", (chunk) => (body += chunk));
       req.on("end", () => {
-        seen.push({ url: req.url, host: req.headers.host, method: req.method, origin: req.headers.origin, body });
+        seen.push({ url: req.url, host: req.headers.host, method: req.method, origin: req.headers.origin, headers: req.headers, body });
         res.setHeader("set-cookie", ["a=1", "b=2"]);
         res.setHeader("content-type", "application/json");
         res.end('{"ok":true}');
@@ -57,7 +57,7 @@ describe("proxyRequest", () => {
     await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
     const { port } = upstream.address() as AddressInfo;
     confPath = join(await mkdtemp(join(tmpdir(), "solopg-web-")), "solopg.conf");
-    await writeFile(confPath, `PRIVATE_HOST=127.0.0.1\nAPI_PORT=${port}\n`);
+    await writeFile(confPath, `PRIVATE_HOST=127.0.0.1\nAPI_PORT=${port}\nDASHBOARD_HOST=Dash.Example.test\n`);
   });
 
   afterAll(() => {
@@ -115,6 +115,32 @@ describe("proxyRequest", () => {
     expect(res.status).toBe(200);
   });
 
+  it.each(["dash.example.test", "DASH.example.test:443"])("accepts the dashboard host %s", async (host) => {
+    const res = await proxyRequest(new Request("http://localhost/api/databases", { headers: { host } }), ["databases"], confPath);
+    expect(res.status).toBe(200);
+  });
+
+  it.each(["dash.example.test:8080", "x.dash.example.test", "dash.example.test.evil.test"])("refuses near-miss host %s", async (host) => {
+    const res = await proxyRequest(new Request("http://localhost/api/databases", { headers: { host } }), ["databases"], confPath);
+    expect(res.status).toBe(403);
+  });
+
+  it("forwards the setup code", async () => {
+    await proxyRequest(new Request("http://localhost/api/auth/sign-up/email", { headers: { host: "localhost", "x-setup-code": "abc123" } }), ["auth", "sign-up", "email"], confPath);
+    expect(seen.at(-1)?.headers?.["x-setup-code"]).toBe("abc123");
+  });
+
+  it("sets x-forwarded-for from x-real-ip on the dashboard host only", async () => {
+    const send = (host: string, extra: Record<string, string>) =>
+      proxyRequest(new Request("http://localhost/api/databases", { headers: { host, ...extra } }), ["databases"], confPath);
+    await send("dash.example.test", { "x-real-ip": "203.0.113.9", "x-forwarded-for": "1.2.3.4" });
+    expect(seen.at(-1)?.headers?.["x-forwarded-for"]).toBe("203.0.113.9");
+    await send("dash.example.test", { "x-forwarded-for": "1.2.3.4" });
+    expect(seen.at(-1)?.headers?.["x-forwarded-for"]).toBeUndefined();
+    await send("localhost", { "x-real-ip": "203.0.113.9", "x-forwarded-for": "1.2.3.4" });
+    expect(seen.at(-1)?.headers?.["x-forwarded-for"]).toBeUndefined();
+  });
+
   it("answers 502 when the API is unreachable", async () => {
     const path = join(await mkdtemp(join(tmpdir(), "solopg-web-")), "solopg.conf");
     await writeFile(path, "PRIVATE_HOST=127.0.0.1\nAPI_PORT=1\n");
@@ -127,9 +153,9 @@ describe("proxyRequest", () => {
     const path = join(await mkdtemp(join(tmpdir(), "solopg-web-")), "solopg.conf");
     expect(await getApiTarget(path)).toBeNull();
     await writeFile(path, "PRIVATE_HOST=10.0.0.1\nAPI_PORT=8080\n");
-    expect(await getApiTarget(path)).toEqual({ host: "127.0.0.1", port: 8080 });
+    expect(await getApiTarget(path)).toEqual({ host: "127.0.0.1", port: 8080, dashboardHost: "" });
     await writeFile(path, "PRIVATE_HOST=10.0.0.2\nAPI_PORT=9090\n");
-    expect(await getApiTarget(path)).toEqual({ host: "127.0.0.1", port: 8080 });
+    expect(await getApiTarget(path)).toEqual({ host: "127.0.0.1", port: 8080, dashboardHost: "" });
   });
 
   it("cannot be steered to another host by a crafted path", async () => {

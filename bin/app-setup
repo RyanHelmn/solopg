@@ -55,6 +55,12 @@ if [ ! -f $ENVF ]; then
 else
   [ -n "$have" ] || { echo "$ENVF exists but the $ROLE role does not: move $ENVF away and re-run"; exit 1; }
 fi
+if ! grep -q '^SETUP_CODE=' $ENVF; then
+  rm -f $ENVF.new
+  (umask 027; { cat $ENVF; echo "SETUP_CODE=$(openssl rand -hex 12)"; } > $ENVF.new)
+  chgrp solopg $ENVF.new
+  mv $ENVF.new $ENVF
+fi
 P -d solopg <<<"set client_min_messages = warning; grant connect on database solopg to $ROLE; create schema if not exists api; alter schema api owner to $ROLE"
 
 HBA="user: $ROLE ,db: solopg ,addr: localhost"
@@ -90,6 +96,4 @@ done
 [ -n "$ok" ] || { echo "the API or dashboard did not come up:"; journalctl -u solopg-api -u solopg-web -n 30 --no-pager; exit 1; }
 
 echo
-echo "Solopg is running. Open the dashboard at http://localhost:$WEB_PORT"
-echo "From your own machine: ssh -L $WEB_PORT:127.0.0.1:$WEB_PORT root@<this-server>"
-echo "The first visitor creates the only account."
+echo "Solopg is running."

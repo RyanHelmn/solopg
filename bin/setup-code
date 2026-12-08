@@ -1,0 +1,10 @@
+#!/bin/bash
+set -euo pipefail
+# shellcheck source=/dev/null
+. "$(dirname "$(readlink -f "$0")")/lib"
+need_root
+if account_exists; then echo "an account already exists: sign-up is closed and the setup code is no longer needed"; exit 0; fi
+CODE=$(sed -n 's/^SETUP_CODE=//p' /etc/solopg-api.env 2>/dev/null || true)
+[ -n "$CODE" ] || { echo "no setup code found: run install.sh again"; exit 1; }
+echo "setup code: $CODE"
+echo "the sign-up page asks for this code when you create the first account"

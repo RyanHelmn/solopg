@@ -16,7 +16,7 @@ mv /tmp/repo/bin/solopg /tmp/repo/bin/solopg.real
 cat > /tmp/repo/bin/solopg <<'S'
 #!/bin/bash
 case "${1:-}" in
-  setup-pooler|setup-public) echo "$1" >> /root/calls; exit 0 ;;
+  setup-pooler|setup-public|setup-dashboard) echo "$1" >> /root/calls; exit 0 ;;
 esac
 exec "$(dirname "$(readlink -f "$0")")/solopg.real" "$@"
 S
@@ -98,7 +98,13 @@ t "env owner" [ "$(stat -c %U:%G /etc/solopg-api.env)" = root:solopg ]
 for k in DATABASE_URL BETTER_AUTH_SECRET; do
   t "env lacks $k" [ "$(grep -c "^$k=" /etc/solopg-api.env)" = 1 ]
 done
-t "env has more than two lines" [ "$(wc -l < /etc/solopg-api.env)" = 2 ]
+t "env has more than three lines" [ "$(wc -l < /etc/solopg-api.env)" = 3 ]
+t "setup code missing" grep -qE '^SETUP_CODE=[0-9a-f]{24}$' /etc/solopg-api.env
+t "conf lacks DASHBOARD_HOST" grep -qx 'DASHBOARD_HOST=' /etc/solopg.conf
+t "conf lacks DASHBOARD_EMAIL" grep -qx 'DASHBOARD_EMAIL=' /etc/solopg.conf
+n "setup-dashboard called without a host" grep -qx setup-dashboard $CALLS
+t "setup code not printed" grep -qF "$(sed -n 's/^SETUP_CODE=//p' /etc/solopg-api.env)" /root/run2.out
+t "tunnel address not printed" grep -q 'ssh -L 4401:127.0.0.1:4401' /root/run2.out
 t "secret too short" [ "$(sed -n 's/^BETTER_AUTH_SECRET=//p' /etc/solopg-api.env | wc -c)" -gt 32 ]
 t "database url" grep -qE '^DATABASE_URL=postgres://solopg_api:[0-9a-f]+@127.0.0.1:5432/solopg\?schema=api$' /etc/solopg-api.env
 for u in solopg-api solopg-web; do
@@ -138,6 +144,32 @@ rm /root/build_fail
 t "build failure not reported" grep -q 'the build failed' /root/run4.out
 t "previous tree not put back" [ -e /opt/solopg-api/keep ]
 t "swap dirs left behind after failure" [ ! -e /opt/solopg-api.new ] && [ ! -e /opt/solopg-api.old ]
+
+echo "--- 4c an env file without a setup code gets one, and an old conf gets the new keys"
+sed -i '/^SETUP_CODE=/d' /etc/solopg-api.env
+sed -i '/^DASHBOARD_/d' /etc/solopg.conf
+bash /tmp/repo/install.sh > /root/run5.out 2>&1 || { cat /root/run5.out; echo "FAIL: run with an old env file failed"; exit 1; }
+t "setup code not added" grep -qE '^SETUP_CODE=[0-9a-f]{24}$' /etc/solopg-api.env
+t "env mode after adding the code" [ "$(stat -c %a /etc/solopg-api.env)" = 640 ]
+t "env owner after adding the code" [ "$(stat -c %U:%G /etc/solopg-api.env)" = root:solopg ]
+t "conf keys not added" [ "$(grep -c '^DASHBOARD_' /etc/solopg.conf)" = 2 ]
+CODE=$(sed -n 's/^SETUP_CODE=//p' /etc/solopg-api.env)
+bash /tmp/repo/install.sh > /root/run6.out 2>&1 || { cat /root/run6.out; echo "FAIL: next run failed"; exit 1; }
+t "setup code changed on re-run" [ "$(sed -n 's/^SETUP_CODE=//p' /etc/solopg-api.env)" = "$CODE" ]
+t "setup-code command" [ "$(/usr/local/bin/solopg setup-code | head -1)" = "setup code: $CODE" ]
+
+echo "--- 4d a dashboard hostname runs setup-dashboard and is the address"
+sed -i 's/^DASHBOARD_HOST=.*/DASHBOARD_HOST=dash.example.test/' /etc/solopg.conf
+bash /tmp/repo/install.sh > /root/run7.out 2>&1 || { cat /root/run7.out; echo "FAIL: run with a dashboard host failed"; exit 1; }
+t "setup-dashboard not called" grep -qx setup-dashboard $CALLS
+t "https address not printed" grep -q 'https://dash.example.test' /root/run7.out
+n "tunnel printed with a host" grep -q 'ssh -L' /root/run7.out
+
+echo "--- 4e no code once an account exists"
+q -d solopg -c "create schema if not exists api; create table api.\"user\" (id text); insert into api.\"user\" values ('a')"
+bash /tmp/repo/install.sh > /root/run8.out 2>&1 || { cat /root/run8.out; echo "FAIL: run with an account failed"; exit 1; }
+n "code printed with an account" grep -qF "$CODE" /root/run8.out
+t "account message" [ "$(/usr/local/bin/solopg setup-code)" = "an account already exists: sign-up is closed and the setup code is no longer needed" ]
 
 echo "--- 5 nothing secret is printed or logged"
 PW=$(sed -n 's|^DATABASE_URL=postgres://solopg_api:\([^@]*\)@.*|\1|p' /etc/solopg-api.env)

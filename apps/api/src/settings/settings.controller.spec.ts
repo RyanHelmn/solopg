@@ -52,6 +52,29 @@ describe("config routes", () => {
     expect(cli.run).not.toHaveBeenCalled();
   });
 
+  it.each(["DASHBOARD_HOST", "DASHBOARD_EMAIL"])("refuses %s with 403", async (key) => {
+    const res = await request(app.getHttpServer()).patch("/config").send({ key, value: "x.example.com" }).expect(403);
+    expect(res.body.message).toBe(
+      `${key} is set on the server: run 'solopg config set ${key} <value>' then 'solopg setup-dashboard'`,
+    );
+    expect(cli.run).not.toHaveBeenCalled();
+  });
+
+  it("refuses WEB_PORT with 403 while the dashboard has a public hostname", async () => {
+    cli.run.mockResolvedValue("WEB_PORT=4401\nDASHBOARD_HOST=dash.example.com\n");
+    const res = await request(app.getHttpServer()).patch("/config").send({ key: "WEB_PORT", value: "4500" }).expect(403);
+    expect(res.body.message).toBe(
+      "The dashboard port cannot be changed here while the dashboard has a public hostname. Run 'solopg config set WEB_PORT <port>' then 'solopg setup-dashboard' on the server",
+    );
+    expect(cli.run).not.toHaveBeenCalledWith(["config", "set", "WEB_PORT", "4500"]);
+  });
+
+  it("allows WEB_PORT when DASHBOARD_HOST is empty", async () => {
+    cli.run.mockResolvedValueOnce("WEB_PORT=4401\nDASHBOARD_HOST=\n").mockResolvedValueOnce("WEB_PORT=4500\n");
+    await request(app.getHttpServer()).patch("/config").send({ key: "WEB_PORT", value: "4500" }).expect(200);
+    expect(cli.run).toHaveBeenCalledWith(["config", "set", "WEB_PORT", "4500"]);
+  });
+
   it("rejects malformed keys, values and extra fields with 400", async () => {
     const server = app.getHttpServer();
     await request(server).patch("/config").send({ key: "cluster", value: "x" }).expect(400);

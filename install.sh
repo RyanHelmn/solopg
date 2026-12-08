@@ -44,8 +44,22 @@ mv "$DEST/bin.new" "$DEST/bin"
 ln -sf "$DEST/bin/solopg" /usr/local/bin/solopg
 
 grep -qs '^WEB_PORT=' $CONF || /usr/local/bin/solopg init
+for k in DASHBOARD_HOST DASHBOARD_EMAIL; do grep -q "^$k=" $CONF || echo "$k=" >> $CONF; done
 /usr/local/bin/solopg setup-pooler || { echo "solopg setup-pooler failed: see above, fix it and re-run install.sh"; exit 1; }
 if [ -n "$(sed -n 's/^PUBLIC_HOST=//p' $CONF)" ]; then
   /usr/local/bin/solopg setup-public || { echo "solopg setup-public failed: see above, fix it and re-run install.sh"; exit 1; }
 fi
 bash "$DEST/bin/app-setup" "$SRC"
+if [ -n "$(sed -n 's/^DASHBOARD_HOST=//p' $CONF)" ]; then
+  /usr/local/bin/solopg setup-dashboard || { echo "solopg setup-dashboard failed: see above, fix it and re-run install.sh"; exit 1; }
+fi
+echo
+HOST=$(sed -n 's/^DASHBOARD_HOST=//p' $CONF)
+WEB=$(sed -n 's/^WEB_PORT=//p' $CONF)
+if [ -n "$HOST" ]; then
+  echo "Open the dashboard at https://$HOST"
+else
+  echo "Open the dashboard at http://localhost:$WEB"
+  echo "From your own machine: ssh -L $WEB:127.0.0.1:$WEB root@<this-server>"
+fi
+if ! (. "$DEST/bin/lib"; account_exists); then /usr/local/bin/solopg setup-code; fi

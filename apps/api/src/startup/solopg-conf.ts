@@ -33,3 +33,11 @@ export function readWebPort(path: string): number {
   }
   return port;
 }
+
+export function readDashboardHost(path: string): string {
+  const host = (readConf(path).DASHBOARD_HOST ?? "").toLowerCase();
+  if (host && !/^[A-Za-z0-9.-]+$/.test(host)) {
+    throw new Error(`DASHBOARD_HOST in ${path} must be a plain hostname, for example dash.example.com`);
+  }
+  return host;
+}

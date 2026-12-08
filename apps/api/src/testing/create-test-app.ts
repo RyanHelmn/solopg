@@ -14,7 +14,7 @@ export async function createTestApp(signedIn = true) {
   const accountExists = jest.fn(async () => false);
   const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
     .overrideProvider(ENV)
-    .useValue({ databaseUrl: "", secret: "", baseUrl: "", webOrigin: WEB_ORIGIN })
+    .useValue({ databaseUrl: "", secret: "", baseUrl: "", webOrigin: WEB_ORIGIN, setupCode: "" })
     .overrideProvider(AuthService)
     .useValue({ auth: { api: { getSession } }, accountExists })
     .overrideProvider(SolopgCliService)

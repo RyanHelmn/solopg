@@ -20,10 +20,13 @@ solopg: create, branch and share Postgres databases on a Pigsty server you own
   solopg unexpose <database>         make it private again
   solopg setup-pooler                make pooled connections work for new databases  (run as root)
   solopg setup-public                install a TLS certificate and open the ports for public access  (run as root)
+  solopg setup-dashboard             serve the dashboard at https://<DASHBOARD_HOST>, or tunnel only when blank  (run as root)
+  solopg setup-code                  show the code the sign-up page asks for  (run as root)
   solopg migrate <name>              copy a Neon database onto this server   (--refresh to re-copy, --yes to skip the question)
   solopg update                      install the latest Solopg from GitHub  (run as root)
 EOF
 }
+valid_email() { [[ "$1" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]]; }
 valid_port() { [[ "$1" =~ ^[0-9]{1,5}$ ]] && [ "$((10#$1))" -ge 1 ] && [ "$((10#$1))" -le 65535 ]; }
 run() {
   [ -f $CONF ] || { echo "not set up yet: run 'solopg init'"; exit 1; }
@@ -46,8 +49,15 @@ case "$cmd" in
     valid_port "$API" || { echo "invalid value" >&2; exit 1; }; API=$((10#$API))
     WEB=$(ask "Port for the Solopg dashboard" "${WEB_PORT:-4401}")
     valid_port "$WEB" || { echo "invalid value" >&2; exit 1; }; WEB=$((10#$WEB))
+    DH=$(ask "Hostname for the dashboard over HTTPS, blank to use an SSH tunnel" "${DASHBOARD_HOST:-}")
+    [[ "$DH" =~ ^[A-Za-z0-9.-]*$ ]] || { echo "invalid value" >&2; exit 1; }
+    DE=${DASHBOARD_EMAIL:-}
+    if [ -n "$DH" ]; then
+      read -rp "Email for Let's Encrypt expiry notices [$DE]: " v </dev/tty; DE="${v:-$DE}"
+      valid_email "$DE" || { echo "invalid value" >&2; exit 1; }
+    fi
     val() { grep -m1 "^$1=" <<<"$out" | cut -d= -f2-; }
-    printf 'PIGSTY_HOME=%s\nCLUSTER=%s\nPRIVATE_HOST=%s\nPUBLIC_HOST=%s\nPG_PORT=%s\nPOOLER_PORT=%s\nAPI_PORT=%s\nWEB_PORT=%s\n' "$PH" "$(val cluster)" "$PRIV" "$PUB" "$(val postgres_port)" "$(val pooler_port)" "$API" "$WEB" > $CONF
+    printf 'PIGSTY_HOME=%s\nCLUSTER=%s\nPRIVATE_HOST=%s\nPUBLIC_HOST=%s\nPG_PORT=%s\nPOOLER_PORT=%s\nAPI_PORT=%s\nWEB_PORT=%s\nDASHBOARD_HOST=%s\nDASHBOARD_EMAIL=%s\n' "$PH" "$(val cluster)" "$PRIV" "$PUB" "$(val postgres_port)" "$(val pooler_port)" "$API" "$WEB" "$DH" "$DE" > $CONF
     echo "saved $CONF"; echo; usage ;;
   status)  exec "$ROOT/detect" ;;
   update)  exec bash -c 'curl -fsSL https://raw.githubusercontent.com/RyanHelmn/solopg/main/install.sh | bash' ;;
@@ -59,7 +69,12 @@ case "$cmd" in
     [ "${1:-}" = set ] || { cat $CONF; exit 0; }
     K="${2:?usage: solopg config set <KEY> <value>}"; V="${3-}"
     { [[ "$K" =~ ^[A-Z_]+$ ]] && grep -q "^$K=" $CONF; } || { echo "unknown setting $K: one of $(cut -d= -f1 $CONF | tr '\n' ' ')"; exit 1; }
-    [[ "$V" =~ ^[A-Za-z0-9._:/-]*$ ]] || { echo "invalid value"; exit 1; }
+    if [ "$K" = DASHBOARD_EMAIL ]; then
+      [ -z "$V" ] || valid_email "$V" || { echo "DASHBOARD_EMAIL must be an email address like name@example.com"; exit 1; }
+    else
+      [[ "$V" =~ ^[A-Za-z0-9._:/-]*$ ]] || { echo "invalid value"; exit 1; }
+    fi
+    if [ "$K" = DASHBOARD_HOST ] && ! [[ "$V" =~ ^[A-Za-z0-9.-]*$ ]]; then echo "DASHBOARD_HOST must be a hostname like solopg.example.com"; exit 1; fi
     if [ "$K" = CLUSTER ] && ! [[ "$V" =~ ^[a-z0-9-]+$ ]]; then echo "CLUSTER must be lowercase letters, digits and hyphens"; exit 1; fi
     case "$K" in PG_PORT|POOLER_PORT|API_PORT|WEB_PORT) valid_port "$V" || { echo "$K must be a number from 1 to 65535"; exit 1; }; V=$((10#$V)) ;; esac
     OLD=$(sed -n "s/^$K=//p" $CONF)
@@ -71,12 +86,14 @@ case "$cmd" in
       if [ "$V" != "$OLD" ] && command -v ss >/dev/null 2>&1 && ss -ltnH | awk -v p=":$V" '{n=length($4); if (substr($4,n-length(p)+1)==p) f=1} END{exit !f}'; then echo "port $V is already in use on this server: nothing changed"; exit 1; fi ;;
     esac
     sed -i "s|^$K=.*|$K=$V|" $CONF; cat $CONF
+    if [ "$K" = WEB_PORT ] && [ "$V" != "$OLD" ] && [ -n "$(sed -n 's/^DASHBOARD_HOST=//p' $CONF)" ]; then run dashboard-setup; fi
     case "$K" in API_PORT|WEB_PORT)
       if [ "$V" != "$OLD" ] && systemctl cat solopg-api >/dev/null 2>&1; then
         if systemd-run --quiet --on-active=2 systemctl restart solopg-api solopg-web; then echo "restarting the Solopg API and dashboard"
         else echo "could not schedule the restart: run 'systemctl restart solopg-api solopg-web'"; fi
       fi ;;
-    esac ;;
+    esac
+    ;;
   adopt)   run db-adopt "$@" ;;
   create)  run db-create "$@" ;;
   drop)    run db-drop "$@" ;;
@@ -84,6 +101,8 @@ case "$cmd" in
   url)     run db-url "$@" ;;
   setup-pooler) run pooler-setup ;;
   setup-public) run public-setup ;;
+  setup-dashboard) run dashboard-setup ;;
+  setup-code) run setup-code ;;
   migrate) run neon-migrate "$@" ;;
   *)       usage; [ -z "$cmd" ] || exit 1 ;;
 esac

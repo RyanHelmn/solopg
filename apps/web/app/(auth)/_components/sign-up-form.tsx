@@ -16,6 +16,7 @@ const schema = z
     email: z.string().email("Enter a valid email address."),
     password: z.string().min(8, "Use at least 8 characters."),
     confirm: z.string(),
+    setupCode: z.string().trim().min(1, "Enter the setup code."),
   })
   .refine((v) => v.password === v.confirm, { path: ["confirm"], message: "The passwords do not match." });
 
@@ -28,9 +29,9 @@ export function SignUpForm() {
     formState: { errors },
   } = useForm({ resolver: zodResolver(schema) });
 
-  const onSubmit = handleSubmit(({ name, email, password }) =>
+  const onSubmit = handleSubmit(({ name, email, password, setupCode }) =>
     signUp.mutate(
-      { name, email, password },
+      { name, email, password, setupCode },
       {
         onSuccess: () => {
           router.push("/");
@@ -105,6 +106,24 @@ export function SignUpForm() {
         {errors.confirm && (
           <p id="confirm-error" className="text-sm text-destructive">
             {errors.confirm.message}
+          </p>
+        )}
+      </div>
+      <div className="grid gap-2">
+        <Label htmlFor="setupCode">Setup code</Label>
+        <Input
+          id="setupCode"
+          autoComplete="off"
+          aria-invalid={!!errors.setupCode}
+          aria-describedby={errors.setupCode ? "setupCode-hint setupCode-error" : "setupCode-hint"}
+          {...register("setupCode")}
+        />
+        <p id="setupCode-hint" className="text-sm text-muted-foreground">
+          Printed when Solopg was installed. Run <code className="font-mono">solopg setup-code</code> on the server to see it again.
+        </p>
+        {errors.setupCode && (
+          <p id="setupCode-error" className="text-sm text-destructive">
+            {errors.setupCode.message}
           </p>
         )}
       </div>

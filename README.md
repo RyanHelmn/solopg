@@ -34,7 +34,7 @@ The installer works through four steps:
 1. It looks for Pigsty, and installs it if you say yes.
 2. It installs the `solopg` command and asks for the server's addresses and ports.
 3. It sets up pooled connections. If you give it a hostname and a certificate, it sets up public access too.
-4. It installs the API and dashboard as two services, then prints the SSH tunnel command.
+4. It installs the API and dashboard as two services, then prints the dashboard address and the setup code. If you gave a dashboard hostname, it sets up HTTPS first.
 
 ## Use it
 
@@ -50,21 +50,31 @@ solopg drop shop_dev            # asks you to type the name first
 
 ### Dashboard
 
-The dashboard only listens on the server's loopback address, so open a tunnel from your machine first:
+There are two ways to reach it.
+
+**HTTPS on a hostname.** Point a DNS record for the hostname at the server and open ports 80 and 443. Pigsty's Nginx then serves the dashboard with a Let's Encrypt certificate. Answer the installer's hostname and email questions, or set them yourself:
+
+```bash
+solopg config set DASHBOARD_HOST solopg.example.com
+solopg config set DASHBOARD_EMAIL you@example.com
+solopg setup-dashboard
+```
+
+Run `solopg setup-dashboard` again after changing the dashboard's port. To go back to the tunnel, clear the hostname with `solopg config set DASHBOARD_HOST ''` and run it again.
+
+While a hostname is set, signing in through an SSH tunnel no longer works. Ports 80 and 443 also serve Pigsty's own pages, such as Grafana, so change their default passwords.
+
+**SSH tunnel.** This is the default. The dashboard only listens on the server's loopback address, so open a tunnel from your machine first:
 
 ```bash
 ssh -L 4401:127.0.0.1:4401 root@your-server
 ```
 
-Then visit:
+Then visit `http://localhost:4401`.
 
-```
-http://localhost:4401
-```
+The first account needs a setup code. The installer prints it, and `solopg setup-code` shows it again until the account exists. Sign-up closes once there is an account.
 
-Whoever visits first creates the account. There is only one, and sign-up closes once it exists.
-
-You can change the dashboard's port in Settings. The two services restart on their own, and the page gives you the tunnel command for the new port. The PostgreSQL and pooler ports are shown there too, but Solopg only reads them from Pigsty and never moves them.
+You can change the dashboard's port in Settings. The two services restart on their own. The PostgreSQL and pooler ports are shown there too, but Solopg only reads them from Pigsty and never moves them.
 
 ## Commands
 
@@ -84,6 +94,8 @@ You can change the dashboard's port in Settings. The two services restart on the
 | `solopg unexpose <database>` | Make it private again |
 | `solopg setup-pooler` | Make pooled connections work for new databases |
 | `solopg setup-public` | Install a TLS certificate and open the pooler port |
+| `solopg setup-dashboard` | Serve the dashboard at `https://<DASHBOARD_HOST>` through Pigsty's Nginx, or by SSH tunnel only when it is blank |
+| `solopg setup-code` | Show the code the sign-up page asks for |
 | `solopg migrate <name>` | Copy a Neon database onto this server (`--refresh`, `--yes`) |
 | `solopg update` | Install the latest Solopg from GitHub. Your databases, settings and account are kept |
 

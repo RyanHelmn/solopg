@@ -11,7 +11,7 @@ import { useUpdateSettings } from "../_hooks/use-update-settings";
 import { settingsSchema } from "./setting-schema";
 import { TunnelDialog } from "./tunnel-dialog";
 
-type Field = { key: string; label: string; help: ReactNode; warning?: string; readOnly?: boolean };
+type Field = { key: string; label: string; help: ReactNode; warning?: string; readOnly?: boolean; empty?: string; hostedHelp?: ReactNode };
 
 const SECTIONS: { title: string; fields: Field[] }[] = [
   {
@@ -31,6 +31,37 @@ const SECTIONS: { title: string; fields: Field[] }[] = [
         key: "PUBLIC_HOST",
         label: "Public hostname",
         help: "The hostname that reaches this server from the internet, with a TLS certificate. A database can only be exposed once this is set. Leave it empty to keep everything private.",
+      },
+    ],
+  },
+  {
+    title: "Dashboard",
+    fields: [
+      {
+        key: "DASHBOARD_HOST",
+        label: "Dashboard hostname",
+        readOnly: true,
+        empty: "Not set: the dashboard is reached through an SSH tunnel",
+        help: (
+          <>
+            The hostname the dashboard is served at over HTTPS. Change it on the server with{" "}
+            <code className="font-mono">solopg config set DASHBOARD_HOST &lt;hostname&gt;</code>, then run{" "}
+            <code className="font-mono">solopg setup-dashboard</code>.
+          </>
+        ),
+      },
+      {
+        key: "DASHBOARD_EMAIL",
+        label: "Certificate email",
+        readOnly: true,
+        empty: "Not set",
+        help: (
+          <>
+            Where Let&apos;s Encrypt sends expiry notices for the dashboard&apos;s certificate. Change it on the server
+            with <code className="font-mono">solopg config set DASHBOARD_EMAIL &lt;email&gt;</code>, then run{" "}
+            <code className="font-mono">solopg setup-dashboard</code>.
+          </>
+        ),
       },
     ],
   },
@@ -71,6 +102,12 @@ const SECTIONS: { title: string; fields: Field[] }[] = [
         key: "WEB_PORT",
         label: "Dashboard port",
         help: "The port this dashboard listens on.",
+        hostedHelp: (
+          <>
+            The port this dashboard listens on. Change it on the server, then run{" "}
+            <code className="font-mono">solopg setup-dashboard</code>.
+          </>
+        ),
         warning:
           "Saving restarts the dashboard on the new port. Your SSH tunnel will need the new port; the command is shown after you save.",
       },
@@ -81,7 +118,9 @@ const SECTIONS: { title: string; fields: Field[] }[] = [
 export function SettingsForm({ config }: { config: Record<string, string> }) {
   const update = useUpdateSettings();
   const [movedTo, setMovedTo] = useState<string | null>(null);
-  const keys = SECTIONS.flatMap(({ fields }) => fields.filter(({ readOnly }) => !readOnly).map(({ key }) => key)).filter(
+  const hosted = !!config.DASHBOARD_HOST;
+  const isReadOnly = ({ key, readOnly }: Field) => readOnly || (hosted && key === "WEB_PORT");
+  const keys = SECTIONS.flatMap(({ fields }) => fields.filter((field) => !isReadOnly(field)).map(({ key }) => key)).filter(
     (key) => key in config,
   );
   const {
@@ -130,13 +169,14 @@ export function SettingsForm({ config }: { config: Record<string, string> }) {
             )}
             {fields
               .filter(({ key }) => key in config)
-              .map(({ key, label, help, warning, readOnly }) =>
-                readOnly ? (
+              .map((field) => {
+                const { key, label, help, warning, empty, hostedHelp } = field;
+                return isReadOnly(field) ? (
                   <div key={key} className="grid gap-2 py-5 sm:grid-cols-[14rem_1fr] sm:gap-6">
                     <p className="text-sm font-medium">{label}</p>
                     <div className="grid gap-2">
-                      <p className="font-mono text-sm break-all">{config[key]}</p>
-                      <p className="text-sm text-muted-foreground">{help}</p>
+                      <p className="font-mono text-sm break-all">{config[key] || empty}</p>
+                      <p className="text-sm text-muted-foreground">{hosted && hostedHelp ? hostedHelp : help}</p>
                     </div>
                   </div>
                 ) : (
@@ -166,8 +206,8 @@ export function SettingsForm({ config }: { config: Record<string, string> }) {
                       </div>
                     </div>
                   </div>
-                ),
-              )}
+                );
+              })}
           </div>
         </section>
       ))}

@@ -3,7 +3,7 @@ import { Readable, pipeline } from "node:stream";
 import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import { CONF_PATH, getApiTarget } from "@/lib/conf";
 
-const FORWARDED_REQUEST_HEADERS = ["cookie", "content-type", "accept", "origin", "user-agent"];
+const FORWARDED_REQUEST_HEADERS = ["cookie", "content-type", "accept", "origin", "user-agent", "x-setup-code"];
 const NO_BODY_STATUSES = [204, 205, 304];
 const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
 
@@ -23,8 +23,10 @@ export async function proxyRequest(
   segments: string[],
   confPath = CONF_PATH,
 ): Promise<Response> {
-  if (!LOCAL_HOST.test(req.headers.get("host") ?? "")) return json(403, "Forbidden.");
+  const host = (req.headers.get("host") ?? "").toLowerCase();
   const target = await getApiTarget(confPath);
+  const onDashboardHost = !!target?.dashboardHost && (host === target.dashboardHost || host === `${target.dashboardHost}:443`);
+  if (!onDashboardHost && !LOCAL_HOST.test(host)) return json(403, "Forbidden.");
   if (!target) return json(502, "Solopg is not set up on this server.");
   const path = mapPath(segments);
   if (!path) return json(404, "Not found.");
@@ -34,6 +36,8 @@ export async function proxyRequest(
     const value = req.headers.get(name);
     if (value) headers[name] = value;
   }
+  const clientIp = req.headers.get("x-real-ip");
+  if (onDashboardHost && clientIp) headers["x-forwarded-for"] = clientIp;
 
   return new Promise<Response>((resolve) => {
     const upstream = request(

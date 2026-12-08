@@ -1,0 +1,38 @@
+#!/bin/bash
+set -uo pipefail
+B=/usr/pgsql/bin
+[ "$(id -u)" = 0 ] || { echo "run as root"; exit 1; }
+{ [ -x $B/psql ] && id postgres >/dev/null 2>&1; } || { echo "pigsty=no (no $B/psql or no postgres user)"; exit 1; }
+cd /tmp || exit
+P() { sudo -u postgres $B/psql -XAtq "$@" 2>/dev/null; }
+# shortcut: identifies Pigsty by its default role names, upgrade when someone reports an install with renamed admin/monitor users
+[ "$(P -c "select count(*) from pg_roles where rolname in ('dbuser_dba','dbuser_monitor')")" = 2 ] || { echo "pigsty=no (postgres is running but the pigsty roles are missing)"; exit 1; }
+
+PH=""
+for d in "${PIGSTY_HOME:-}" "$HOME/pigsty" /root/pigsty; do
+  [ -n "$d" ] && [ -f "$d/pigsty.yml" ] && { PH="$d"; break; }
+done
+CLUSTER=$(curl -s -m 2 localhost:8008/patroni | grep -oE '"scope": *"[^"]+"' | cut -d'"' -f4)
+[ -n "$CLUSTER" ] || CLUSTER=$([ -n "$PH" ] && grep -m1 -oE 'pg_cluster: *[a-z0-9-]+' "$PH/pigsty.yml" | awk '{print $2}')
+INI=/etc/pgbouncer/pgbouncer.ini
+yn() { "$@" >/dev/null 2>&1 && echo yes || echo no; }
+
+echo "pigsty=yes"
+echo "pigsty_home=${PH:-not found}"
+echo "pigsty_version=$([ -n "$PH" ] && grep -m1 -E '^ +version:' "$PH/pigsty.yml" | awk '{print $2}')"
+echo "cluster=${CLUSTER:-unknown}"
+echo "postgres=$(P -c 'show server_version')"
+echo "postgres_port=$(P -c 'show port')"
+echo "role=$([ "$(P -c 'select pg_is_in_recovery()')" = f ] && echo primary || echo replica)"
+echo "data_fs=$(findmnt -no FSTYPE -T /pg/data 2>/dev/null)"
+echo "pooler_port=$(grep -m1 -E '^listen_port' $INI 2>/dev/null | awk -F= '{gsub(/ /,"",$2); print $2}')"
+echo "pooler_auth_query=$(yn grep -qE '^auth_query' $INI)"
+echo "pooler_wildcard=$(yn grep -q '^\*' /etc/pgbouncer/database.txt)"
+echo "pooler_hba_list=$(yn grep -qE '^ *pgb_hba_rules:' "${PH:-/nonexistent}/pigsty.yml")"
+echo "pooler_tls=$(yn sh -c "grep -qE '^client_tls_cert_file' $INI && grep -qE '^client_tls_sslmode *= *(allow|prefer|require|verify-ca|verify-full)' $INI")"
+echo "tools=$(for t in neon-migrate db-branch db-public pgb-fixup; do [ -x /usr/local/bin/$t ] && printf '%s ' $t; done)"
+echo "databases:"
+P -F ' ' -c "select d.datname, pg_get_userbyid(d.datdba), replace(pg_size_pretty(pg_database_size(d.datname)),' ','') from pg_database d where not d.datistemplate and d.datname <> 'postgres' order by 1" | while read -r n o z; do
+  x=private; [ -n "$PH" ] && grep -q "db: $n ,addr: world" "$PH/pigsty.yml" && x=exposed
+  echo "  $n $o $z $x"
+done

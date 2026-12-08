@@ -1,0 +1,108 @@
+<p align="center">
+  <img src=".github/banner.svg" alt="solopg: create, branch and share Postgres databases on a server you own" width="100%">
+</p>
+
+# Solopg
+
+Solopg is for running Postgres on a server you own without giving up the bits of a hosted service you'd miss. You create a database, branch it, copy its connection strings and decide which databases the internet can reach. There's a command line and a dashboard, and both do the same things.
+
+It doesn't run PostgreSQL itself. [Pigsty](https://pigsty.io) does that. Solopg plugs into a Pigsty server you already have, or installs Pigsty first if the server is bare.
+
+## What you get
+
+- `solopg create shop` makes a database with a user and password of its own.
+- `solopg branch shop dev` copies `shop` into `shop_dev`. The branch gets separate credentials, so it can't touch its parent, and you can re-copy it from the parent whenever it goes stale.
+- Connection strings come pooled and direct, as `.env` lines, full URLs or separate fields. Passwords are stored encrypted on the server.
+- Every database is private until you expose it, one at a time, over TLS.
+- The dashboard does all of this in a browser. It sits behind a sign-in and you reach it through an SSH tunnel.
+- Databases that were there before Solopg can be adopted, then branched like the rest.
+
+## Requirements
+
+A Debian 13 server you have root on, with Pigsty on it. If the server is bare, the installer offers to install the latest Pigsty for you. If it finds PostgreSQL without Pigsty, it stops and changes nothing.
+
+## Install
+
+Run this on the server as root:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/RyanHelmn/solopg/main/install.sh | bash
+```
+
+The installer works through four steps:
+
+1. It looks for Pigsty, and installs it if you say yes.
+2. It installs the `solopg` command and asks for the server's addresses and ports.
+3. It sets up pooled connections. If you give it a hostname and a certificate, it sets up public access too.
+4. It installs the API and dashboard as two services, then prints the SSH tunnel command.
+
+## Use it
+
+```bash
+solopg create shop              # new database, prints its connection strings
+solopg branch shop dev          # copy it to shop_dev with its own login
+solopg url shop_dev             # show the strings again
+solopg branch shop dev --refresh  # re-copy from shop
+solopg expose shop_dev          # reachable from the internet over TLS
+solopg unexpose shop_dev        # private again
+solopg drop shop_dev            # asks you to type the name first
+```
+
+### Dashboard
+
+The dashboard only listens on the server's loopback address, so open a tunnel from your machine first:
+
+```bash
+ssh -L 4401:127.0.0.1:4401 root@your-server
+```
+
+Then visit:
+
+```
+http://localhost:4401
+```
+
+Whoever visits first creates the account. There is only one, and sign-up closes once it exists.
+
+You can change the dashboard's port in Settings. The two services restart on their own, and the page gives you the tunnel command for the new port. The PostgreSQL and pooler ports are shown there too, but Solopg only reads them from Pigsty and never moves them.
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `solopg init` | Detect Pigsty and write `/etc/solopg.conf` |
+| `solopg status` | Show what is on this server |
+| `solopg config` | Show settings |
+| `solopg config set <KEY> <value>` | Change a setting. A new API port, dashboard port or private address restarts the API and dashboard |
+| `solopg create <name>` | Make a database with its own user and password |
+| `solopg url <database>` | Show a database's connection strings |
+| `solopg list` | List databases |
+| `solopg branch <database> <name>` | Copy a database into `<database>_<name>` (`--refresh`, `--expose`, `--yes`) |
+| `solopg drop <database>` | Delete a database and its user (`--yes`) |
+| `solopg adopt <database>` | Register a database made another way |
+| `solopg expose <database>` | Open one database to the internet over TLS |
+| `solopg unexpose <database>` | Make it private again |
+| `solopg setup-pooler` | Make pooled connections work for new databases |
+| `solopg setup-public` | Install a TLS certificate and open the pooler port |
+| `solopg migrate <name>` | Copy a Neon database onto this server (`--refresh`, `--yes`) |
+
+## How it is built
+
+There are three parts. `bin/` is the command line, written in Bash, and it's the only part that touches PostgreSQL or Pigsty. `apps/api` is a small NestJS service that runs that command line as an unprivileged user through a narrow sudo rule. `apps/web` is the Next.js dashboard, which only ever talks to the API.
+
+## Development
+
+```bash
+pnpm install
+pnpm turbo run typecheck lint test
+```
+
+The shell tests run in throwaway PostgreSQL containers. Don't run `install.sh`, anything in `bin/` or the test scripts on your own machine: they expect to be root on a database server.
+
+```bash
+for t in test/*.sh; do docker run --rm -v "$PWD":/src:ro postgres:18 bash "/src/$t" || break; done
+```
+
+## Licence
+
+Apache-2.0.

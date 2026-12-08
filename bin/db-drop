@@ -1,0 +1,23 @@
+#!/bin/bash
+set -euo pipefail
+# shellcheck source=/dev/null
+. "$(dirname "$(readlink -f "$0")")/lib"
+N="${1:?usage: db-drop <database> [--yes]}"
+YES=0
+for a in "${@:2}"; do case "$a" in --yes) YES=1 ;; *) echo "unknown option $a"; exit 1 ;; esac; done
+valid_name "$N"
+need_root
+cd /tmp
+refuse_protected "$N"
+{ registry_ready && registry_has "$N"; } || { echo "$N was not created by solopg: nothing done"; exit 1; }
+HAVE_DB=$(db_owner "$N")
+KIDS=$(registry_children "$N")
+[ -z "$KIDS" ] || { echo "$N has branches, drop them first:"; echo "$KIDS"; exit 1; }
+confirm_drop "$N" "$YES"
+if [ -n "$HAVE_DB" ]; then
+  "$(dirname "$0")/db-expose" "$N" --off
+  P -c "drop database \"$N\" with (force)"
+fi
+P -c "drop role if exists \"$N\""
+registry_del "$N"
+if [ -n "$HAVE_DB" ]; then echo "dropped database and user $N"; else echo "database $N was already gone: removed its user and registry row"; fi

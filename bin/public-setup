@@ -1,0 +1,118 @@
+#!/bin/bash
+set -euo pipefail
+# shellcheck source=/dev/null
+. "$(dirname "$(readlink -f "$0")")/lib"
+need_root
+[ -n "${PUBLIC_HOST:-}" ] || { echo "no public hostname configured: solopg config set PUBLIC_HOST <hostname>"; exit 1; }
+[[ "$PUBLIC_HOST" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "PUBLIC_HOST is not a hostname: nothing done"; exit 1; }
+[[ "$PG_PORT" =~ ^[0-9]+$ && "$POOLER_PORT" =~ ^[0-9]+$ ]] || { echo "PG_PORT and POOLER_PORT must be numbers: nothing done"; exit 1; }
+INI=/etc/pgbouncer/pgbouncer.ini
+DB=/etc/pgbouncer/database.txt
+LIVE=$(sed -nE 's/^listen_port *= *([0-9]+) *$/\1/p' "$INI" 2>/dev/null | head -1 || true)
+[ -n "$LIVE" ] || { echo "$INI has no listen_port: is pgbouncer installed by Pigsty? nothing done"; exit 1; }
+[ "$LIVE" != "$PG_PORT" ] || { echo "pgbouncer's listen_port in $INI is the PostgreSQL port ($PG_PORT): refusing to open it, nothing done"; exit 1; }
+if [ "$LIVE" != "$POOLER_PORT" ]; then
+  echo "POOLER_PORT in /etc/solopg.conf is $POOLER_PORT but pgbouncer listens on $LIVE: using $LIVE, run 'solopg config set POOLER_PORT $LIVE' so connection strings match"
+  POOLER_PORT=$LIVE
+fi
+( : </dev/tty ) 2>/dev/null || { echo "no terminal to ask for the certificate on: nothing done"; exit 1; }
+ask_path() {
+  local v; read -rp "$1: " v </dev/tty
+  [[ "$v" =~ ^/[A-Za-z0-9._/-]+$ ]] && [ -f "$v" ] && [ -r "$v" ] || { echo "$v is not a readable file with a plain absolute path: nothing done" >&2; exit 1; }
+  echo "$v"
+}
+CERT=$(ask_path "Path to the certificate file (full chain, PEM)")
+KEY=$(ask_path "Path to its private key (PEM, no passphrase)")
+openssl x509 -in "$CERT" -noout 2>/dev/null || { echo "$CERT is not a PEM certificate: nothing done"; exit 1; }
+openssl pkey -in "$KEY" -noout -passin pass: 2>/dev/null || { echo "$KEY is not a PEM private key without a passphrase: nothing done"; exit 1; }
+[ "$(openssl x509 -in "$CERT" -noout -pubkey)" = "$(openssl pkey -in "$KEY" -pubout -passin pass: 2>/dev/null)" ] || { echo "the key does not match the certificate: nothing done"; exit 1; }
+grep -q 'does match' <<<"$(openssl x509 -in "$CERT" -noout -checkhost "$PUBLIC_HOST")" || { echo "the certificate does not cover $PUBLIC_HOST: nothing done"; exit 1; }
+openssl x509 -in "$CERT" -noout -checkend 0 >/dev/null || { echo "the certificate has expired: nothing done"; exit 1; }
+
+cd "$PIGSTY_HOME"
+pigsty_one_pg_hba_list
+SSLNEED=0
+case "$(yml_get pgbouncer_sslmode)" in allow|prefer|require|verify-ca|verify-full) ;; *) SSLNEED=1 ;; esac
+FW=managed
+case "$(yml_get node_firewall_mode)" in off|none) FW=unmanaged ;; esac
+FWNEED=0
+if [ $FW = managed ]; then
+  RE='^( *node_firewall_public_port: *\[)([0-9, ]*)(\].*)$'
+  LN=$(grep -nE "$RE" pigsty.yml | head -1 | cut -d: -f1 || true)
+  [ -n "$LN" ] || { echo "node_firewall_public_port is not a one-line list like [22, 80, 443] in pigsty.yml: nothing done"; exit 1; }
+  [[ "$(sed -n "${LN}p" pigsty.yml)" =~ $RE ]]
+  PRE=${BASH_REMATCH[1]}; NEW=${BASH_REMATCH[2]}; POST=${BASH_REMATCH[3]}
+  HAVE=",$(tr -d ' ' <<<"$NEW"),"
+  case "$HAVE" in *",$POOLER_PORT,"*) ;; *) NEW="${NEW:+$NEW, }$POOLER_PORT"; FWNEED=1 ;; esac
+fi
+
+TLS=/etc/solopg-tls
+CHANGED=0
+install -d -o root -g postgres -m 0750 $TLS
+if ! cmp -s "$CERT" $TLS/server.crt; then CHANGED=1; install -o root -g postgres -m 0644 "$CERT" $TLS/server.crt; fi
+if ! cmp -s "$KEY" $TLS/server.key; then CHANGED=1; install -o postgres -g postgres -m 0600 "$KEY" $TLS/server.key; fi
+HELPER=$(mktemp)
+cat > "$HELPER" <<'EOS'
+#!/bin/sh
+set -eu
+F=/etc/pgbouncer/pgbouncer.ini
+[ ! -L "$F" ] || exit 1
+D=$(mktemp -d /etc/.solopg.XXXXXX)
+T=$D/f
+awk '/^client_tls_(cert|key)_file[ =]/ { next } { print } /^\[pgbouncer\]/ { print "client_tls_cert_file = /etc/solopg-tls/server.crt"; print "client_tls_key_file = /etc/solopg-tls/server.key"; f = 1 } END { exit !f }' "$F" > "$T" || { rm -rf "$D"; exit 1; }
+chown --reference="$F" "$T"
+chmod --reference="$F" "$T"
+mv -T "$T" "$F"
+rmdir "$D"
+EOS
+DROPIN=$(mktemp)
+# shortcut: Pigsty can only point pgbouncer at its own certificate, so a systemd drop-in re-applies ours on every start and reload; upgrade when Pigsty gets a pgbouncer certificate setting
+cat > "$DROPIN" <<EOS
+[Service]
+ExecStartPre=+$TLS/apply-pgbouncer-tls
+ExecReload=
+ExecReload=+$TLS/apply-pgbouncer-tls
+ExecReload=/bin/kill -HUP \$MAINPID
+EOS
+D=/etc/systemd/system/pgbouncer.service.d
+mkdir -p $D
+cmp -s "$HELPER" $TLS/apply-pgbouncer-tls || { CHANGED=1; install -o root -g root -m 0755 "$HELPER" $TLS/apply-pgbouncer-tls; }
+cmp -s "$DROPIN" $D/solopg-tls.conf || { CHANGED=1; install -o root -g root -m 0644 "$DROPIN" $D/solopg-tls.conf; systemctl daemon-reload; }
+rm -f "$HELPER" "$DROPIN"
+
+if [ $SSLNEED = 1 ] || [ $FWNEED = 1 ]; then
+  CHANGED=1
+  cp -p pigsty.yml pigsty.yml.solopg.bak
+  [ $SSLNEED = 0 ] || yml_set pgbouncer_sslmode prefer
+  if [ $FWNEED = 1 ]; then
+    LN=$(grep -nE "$RE" pigsty.yml | head -1 | cut -d: -f1)
+    T=$(mktemp)
+    L="$PRE$NEW$POST" awk -v n="$LN" 'NR==n{print ENVIRON["L"];next}1' pigsty.yml > "$T"
+    cat "$T" > pigsty.yml; rm -f "$T"
+  fi
+  apply() {
+    { [ $SSLNEED = 0 ] || pgb_apply; } && { [ $FWNEED = 0 ] || ./node.yml -l "$CLUSTER" -t node_firewall; }
+  }
+  pigsty_apply "setup-public" apply
+fi
+[ $CHANGED = 0 ] || systemctl reload pgbouncer
+
+FAIL=0
+GOT=$(openssl s_client -starttls postgres -connect "127.0.0.1:$POOLER_PORT" </dev/null 2>/dev/null | openssl x509 -noout -fingerprint -sha256 2>/dev/null || true)
+[ -n "$GOT" ] && [ "$GOT" = "$(openssl x509 -in "$CERT" -noout -fingerprint -sha256)" ] || { echo "setup-public: pgbouncer on port $POOLER_PORT is not presenting the certificate you gave: check $TLS and the pgbouncer log"; FAIL=1; }
+grep -q '^\*' "$DB" || { echo "setup-public: $DB has no wildcard line, so pgbouncer will refuse new databases: run 'solopg setup-pooler'"; FAIL=1; }
+if [ $FW = unmanaged ]; then
+  echo "the firewall is not managed by Pigsty (node_firewall_mode is off or none): open port $POOLER_PORT yourself"
+fi
+if command -v firewall-cmd >/dev/null; then
+  OPEN=" $(firewall-cmd --zone=public --list-ports 2>/dev/null || true) "
+  if [ $FW = managed ]; then
+    case "$OPEN" in *" $POOLER_PORT/tcp "*) ;; *) echo "setup-public: port $POOLER_PORT is not open in the live firewall"; FAIL=1 ;; esac
+  fi
+  case "$OPEN" in *" $PG_PORT/tcp "*) ;; *) echo "public direct connection strings will not work until port $PG_PORT is opened; Pigsty's default rules let its admin user log in from anywhere on it, so check pg_default_hba_rules first" ;; esac
+elif [ $FW = managed ]; then
+  echo "firewall-cmd not found: the live firewall was not checked"
+fi
+[ $FAIL = 0 ] || exit 1
+if [ $CHANGED = 1 ]; then echo "public access prepared: pgbouncer presents the certificate for $PUBLIC_HOST and the pooler port is open"; else echo "public access already set up: nothing changed"; fi
+echo "to renew the certificate, re-run 'solopg setup-public' with the new files"

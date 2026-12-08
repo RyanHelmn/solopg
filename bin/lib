@@ -1,0 +1,120 @@
+# shellcheck shell=bash
+B=/usr/pgsql/bin
+KEY=/etc/solopg.key
+ENC=(openssl enc -aes-256-cbc -pbkdf2 -a -A -pass "file:$KEY")
+need_root() { [ "$(id -u)" = 0 ] || { echo "run as root"; exit 1; }; }
+valid_name() { [[ "$1" =~ ^[a-z_][a-z0-9_]{0,62}$ ]] || { echo "names must be lowercase letters, digits and underscores"; exit 1; }; }
+P() { sudo -u postgres "$B"/psql -v ON_ERROR_STOP=1 -XAtq "$@"; }
+valid_ext() { [[ "$1" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "extension name '$1' is not one Solopg can handle: nothing done"; exit 1; }; }
+refuse_protected() { case "$1" in postgres|solopg|template0|template1|meta) echo "$1 is protected: nothing done"; exit 1 ;; esac; }
+safe_query() { P -d "$1" -c "set search_path = pg_catalog, pg_temp" -c "$2"; }
+db_owner() { P -c "select pg_get_userbyid(datdba) from pg_database where datname='$1'"; }
+registry_init() {
+  if [ ! -f $KEY ]; then
+    local have rows=0
+    have=$(P -c "select 1 from pg_database where datname='solopg'")
+    if [ -n "$have" ]; then have=$(P -d solopg -c "select to_regclass('public.registry')"); fi
+    if [ -n "$have" ]; then
+      rows=$(P -d solopg -c "select count(*) from registry")
+      [ "$rows" = 0 ] || { echo "$KEY is missing but the registry holds stored passwords: restore $KEY from your backup, nothing done"; exit 1; }
+    fi
+    (umask 077; openssl rand -hex 32 > $KEY)
+    echo "created $KEY: back it up, stored passwords cannot be recovered without it"
+  fi
+  if [ -z "$(P -c "select 1 from pg_database where datname='solopg'")" ]; then
+    P -c "create database solopg"
+  fi
+  P -c "revoke connect on database solopg from public"
+  P -d solopg <<<"set client_min_messages = warning; create table if not exists registry (name text primary key, password_enc text not null, parent text, created timestamptz not null default now())"
+}
+registry_ready() {
+  [ -f $KEY ] || return 1
+  [ -n "$(P -c "select 1 from pg_database where datname='solopg'")" ] || return 1
+  [ -n "$(P -d solopg -c "select to_regclass('public.registry')")" ]
+}
+registry_put() {
+  local e; e=$("${ENC[@]}")
+  P -d solopg -v n="$1" -v p="${2:-}" -v e="$e" <<<"insert into registry (name, password_enc, parent) values (:'n', :'e', nullif(:'p', '')) on conflict (name) do update set password_enc = excluded.password_enc, parent = excluded.parent"
+}
+registry_has() { [ -n "$(P -d solopg -c "select 1 from registry where name='$1'")" ]; }
+registry_get() {
+  local e
+  e=$(P -d solopg -c "select password_enc from registry where name='$1'") || { echo "could not read the solopg registry"; exit 1; }
+  [ -n "$e" ] || return 1
+  PW=$("${ENC[@]}" -d <<<"$e" 2>/dev/null) || PW=
+  [[ "$PW" =~ ^[A-Za-z0-9._~-]{1,128}$ ]] || { echo "the stored password for $1 could not be decrypted: $KEY may be the wrong key"; exit 1; }
+}
+registry_parent() { P -d solopg -c "select parent from registry where name='$1'"; }
+registry_del() { P -d solopg -c "delete from registry where name='$1'"; }
+registry_children() { P -d solopg -c "select name from registry where parent='$1' order by name"; }
+make_role() {
+  PW=$(openssl rand -hex 24)
+  P <<<"set log_statement = 'none'; set log_min_error_statement = 'panic'; set log_min_duration_statement = -1; set log_min_duration_sample = -1; set log_transaction_sample_rate = 0; set pg_stat_statements.track_utility = off; create role \"$1\" login password '$PW';"
+  registry_put "$1" "${2:-}" <<<"$PW"
+}
+lock_db() {
+  P -c "revoke connect on database \"$1\" from public"
+  if [ -n "$(P -c "select 1 from pg_roles where rolname='dbuser_monitor'")" ]; then P -c "grant connect on database \"$1\" to dbuser_monitor"; fi
+}
+urls() {
+  echo "DATABASE_URL=postgres://$1:$2@$PRIVATE_HOST:$POOLER_PORT/$1"
+  echo "DIRECT_URL=postgres://$1:$2@$PRIVATE_HOST:$PG_PORT/$1"
+}
+confirm_drop() {
+  [ "$2" = 1 ] && return 0
+  ( : </dev/tty ) 2>/dev/null || { echo "no terminal to confirm on: nothing dropped, re-run with --yes"; exit 1; }
+  local a; read -rp "type $1 to drop it: " a </dev/tty
+  [ "$a" = "$1" ] || { echo "not confirmed: nothing dropped"; exit 1; }
+}
+pigsty_one_pg_hba_list() {
+  [ "$(grep -cE '^ *pg_hba_rules: *(\[ *\])? *(#.*)?$' pigsty.yml)" = 1 ] || { echo "expected exactly one block-style pg_hba_rules list in pigsty.yml: nothing done"; exit 1; }
+}
+yml_get() { { grep -m1 -E "^ *$1:" pigsty.yml || true; } | sed -E "s/^ *$1: *([^ #]*).*/\1/"; }
+yml_set() {
+  if grep -qE "^ *$1:" pigsty.yml; then sed -E -i "s/^( *$1: *)[^ #]*/\1$2/" pigsty.yml
+  else sed -E -i "s/^( *)pg_hba_rules: *(\[ *\])? *(#.*)?$/\1$1: $2\n&/" pigsty.yml; fi
+}
+hba_add() {
+  sed -E -i -e "s/^( *)($1): *\[ *\] *(#.*)?$/\1\2:\n\1  - $2/" -e "s/^( *)($1): *(#.*)?$/&\n\1  - $2/" pigsty.yml
+}
+hba_collapse() {
+  local t; t=$(mktemp)
+  awk '
+    h != "" && /^ *(#.*)?$/ { p = p $0 "\n"; next }
+    h != "" { if ($0 !~ /^ *- /) sub(/:.*/, ": []", h); print h; printf "%s", p; h = ""; p = "" }
+    /^ *(pgb_hba_rules|pg_hba_rules): *(#.*)?$/ { h = $0; next }
+    { print }
+    END { if (h != "") { sub(/:.*/, ": []", h); print h; printf "%s", p } }
+  ' pigsty.yml > "$t"
+  cat "$t" > pigsty.yml; rm -f "$t"
+}
+pgb_replace() {
+  local d t
+  [ ! -L "$1" ] || { echo "$1 is a symlink: nothing done"; return 1; }
+  d=$(mktemp -d /etc/.solopg.XXXXXX); t=$d/f
+  if cat > "$t" && chown --reference="$1" "$t" && chmod --reference="$1" "$t" && mv -T "$t" "$1"; then rmdir "$d"; return 0; fi
+  rm -rf "${d:?}"; return 1
+}
+pgb_wildcard() {
+  local ini=/etc/pgbouncer/pgbouncer.ini db=/etc/pgbouncer/database.txt au proto
+  [ -f "$db" ] || { echo "$db not found: is pgbouncer installed by Pigsty? nothing done"; return 1; }
+  if grep -q '^\*' "$db"; then return 0; fi
+  au=$(grep -m1 -oE '^auth_user *= *[A-Za-z0-9_]+' "$ini" | sed -E 's/.*= *//' || true)
+  proto=$(sed -nE '/^[a-z_]/{s/^[^ =]+ *= *//; s/ ?dbname=[^ ]+//; s/ ?pool_[a-z_]+=[^ ]+//g; p; q}' "$db")
+  # shortcut: Pigsty drops this line whenever it regenerates database.txt, so it is re-added after every pgbouncer playbook run; upgrade when Pigsty has a wildcard setting
+  { cat "$db"; [ -z "$(tail -c1 "$db")" ] || echo; echo "* = ${proto:-host=/var/run/postgresql}${au:+ auth_user=$au}"; } | pgb_replace "$db" || return 1
+  systemctl reload pgbouncer
+}
+pgb_apply() {
+  ./pgsql.yml -l "$CLUSTER" -t pgbouncer_config,pgbouncer_hba,pgbouncer_user,pgbouncer_reload && pgb_wildcard
+}
+pigsty_apply() {
+  local what=$1; shift
+  LOG=$(mktemp)
+  if "$@" >> "$LOG" 2>&1; then rm -f "$LOG"; return 0; fi
+  tail -25 "$LOG"
+  cp -p pigsty.yml.solopg.bak pigsty.yml
+  if "$@" >> "$LOG" 2>&1; then echo "$what: failed to apply, pigsty.yml was restored and the live config is back as it was (log: $LOG)"
+  else echo "$what: pigsty.yml was restored from pigsty.yml.solopg.bak but re-applying it failed, so the live config may not match it: check $LOG"; fi
+  exit 1
+}

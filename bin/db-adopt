@@ -1,0 +1,27 @@
+#!/bin/bash
+set -euo pipefail
+# shellcheck source=/dev/null
+. "$(dirname "$(readlink -f "$0")")/lib"
+usage() { echo "usage: solopg adopt <database>"; exit 1; }
+[ $# = 1 ] || usage
+N="$1"
+valid_name "$N"
+refuse_protected "$N"
+need_root
+cd /tmp
+OWNER=$(db_owner "$N")
+[ -n "$OWNER" ] || { echo "database $N does not exist"; exit 1; }
+if [ "$OWNER" != "$N" ]; then
+  (valid_name "$OWNER") >/dev/null 2>&1 || { echo "$N: its owner is not a name Solopg can manage: nothing done"; exit 1; }
+  echo "$N is owned by $OWNER, not by a user called $N: solopg can only adopt a database whose owner has the same name, nothing done"; exit 1
+fi
+PRIV=$(P -c "select 1 from pg_roles where rolname='$N' and (rolsuper or rolcreaterole or rolreplication or rolbypassrls)")
+[ -z "$PRIV" ] || { echo "user $N is a privileged role (superuser, createrole, replication or bypassrls): solopg will not adopt it, nothing done"; exit 1; }
+if registry_ready && registry_has "$N"; then echo "$N is already registered: nothing done"; exit 0; fi
+( : </dev/tty ) 2>/dev/null || { echo "no terminal to read the password on: nothing done"; exit 1; }
+read -rsp "current password for $N: " PW </dev/tty; echo
+[[ "$PW" =~ ^[A-Za-z0-9._~-]{1,128}$ ]] || { echo "that password contains characters solopg cannot put in a connection URL: change the user's password to letters, digits, . _ ~ - and re-run, nothing done"; exit 1; }
+registry_init
+registry_put "$N" <<<"$PW"
+echo "adopted $N: solopg has stored the password you typed, it was not checked against the server; who can connect to $N was left as it is"
+urls "$N" "$PW"

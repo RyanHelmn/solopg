@@ -1,0 +1,89 @@
+#!/bin/bash
+# shellcheck disable=SC1090
+set -euo pipefail
+ROOT=$(dirname "$(readlink -f "$0")")
+CONF=/etc/solopg.conf
+usage() { cat <<EOF
+solopg: Neon-style databases on your own Pigsty box
+
+  solopg init                        detect Pigsty and write $CONF
+  solopg status                      show what is on this box
+  solopg config                      show settings
+  solopg config set <KEY> <value>    change a setting
+  solopg create <name>               make a database with its own user and password
+  solopg url <database>              show the connection URLs of a database made by solopg
+  solopg list                        list databases, one per line, tab-separated
+  solopg drop <database>             delete a database and its user  (--yes to skip the question)
+  solopg branch <database> <name>    copy a database into <database>_<name>  (--refresh to re-copy, --expose to open it, --yes to skip the question)
+  solopg adopt <database>            register a database made another way, so it can be branched and exposed
+  solopg expose <database>           open one database to the outside over TLS
+  solopg unexpose <database>         make it private again
+  solopg setup-pooler                make pooled connections work for new databases  (run as root)
+  solopg setup-public                install a TLS certificate and open the ports for public access  (run as root)
+  solopg migrate <name>              copy a Neon database onto this box      (--refresh to re-copy, --yes to skip the question)
+EOF
+}
+valid_port() { [[ "$1" =~ ^[0-9]{1,5}$ ]] && [ "$((10#$1))" -ge 1 ] && [ "$((10#$1))" -le 65535 ]; }
+run() {
+  [ -f $CONF ] || { echo "not set up yet: run 'solopg init'"; exit 1; }
+  set -a; . $CONF; set +a
+  local c=$1; shift
+  exec "$ROOT/$c" "$@"
+}
+cmd="${1:-}"; shift || true
+case "$cmd" in
+  init)
+    out=$("$ROOT/detect") || { echo "$out"; exit 1; }
+    echo "$out"; echo
+    PH=$(grep -m1 '^pigsty_home=' <<<"$out" | cut -d= -f2-)
+    [ "$PH" != "not found" ] || { echo "pigsty.yml not found: re-run with PIGSTY_HOME=/path/to/pigsty"; exit 1; }
+    [ -f $CONF ] && . $CONF
+    ask() { local v; read -rp "$1 [$2]: " v </dev/tty; v="${v:-$2}"; [[ "$v" =~ ^[A-Za-z0-9._:/-]*$ ]] || { echo "invalid value" >&2; exit 1; }; echo "$v"; }
+    PRIV=$(ask "Private address your apps connect to" "${PRIVATE_HOST:-$(grep -m1 -oE 'admin_ip: *[0-9.]+' "$PH/pigsty.yml" | awk '{print $2}')}")
+    PUB=$(ask "Public hostname with a TLS cert, blank for none" "${PUBLIC_HOST:-}")
+    API=$(ask "Port for the Solopg API" "${API_PORT:-4400}")
+    valid_port "$API" || { echo "invalid value" >&2; exit 1; }; API=$((10#$API))
+    WEB=$(ask "Port for the Solopg dashboard" "${WEB_PORT:-4401}")
+    valid_port "$WEB" || { echo "invalid value" >&2; exit 1; }; WEB=$((10#$WEB))
+    val() { grep -m1 "^$1=" <<<"$out" | cut -d= -f2-; }
+    printf 'PIGSTY_HOME=%s\nCLUSTER=%s\nPRIVATE_HOST=%s\nPUBLIC_HOST=%s\nPG_PORT=%s\nPOOLER_PORT=%s\nAPI_PORT=%s\nWEB_PORT=%s\n' "$PH" "$(val cluster)" "$PRIV" "$PUB" "$(val postgres_port)" "$(val pooler_port)" "$API" "$WEB" > $CONF
+    echo "saved $CONF"; echo; usage ;;
+  status)  exec "$ROOT/detect" ;;
+  branch)  run db-branch "$@" ;;
+  expose)   run db-expose "${1:-}" ;;
+  unexpose) run db-expose "${1:-}" --off ;;
+  config)
+    [ -f $CONF ] || { echo "not set up yet: run 'solopg init'"; exit 1; }
+    [ "${1:-}" = set ] || { cat $CONF; exit 0; }
+    K="${2:?usage: solopg config set <KEY> <value>}"; V="${3-}"
+    { [[ "$K" =~ ^[A-Z_]+$ ]] && grep -q "^$K=" $CONF; } || { echo "unknown setting $K: one of $(cut -d= -f1 $CONF | tr '\n' ' ')"; exit 1; }
+    [[ "$V" =~ ^[A-Za-z0-9._:/-]*$ ]] || { echo "invalid value"; exit 1; }
+    case "$K" in PG_PORT|POOLER_PORT|API_PORT|WEB_PORT) valid_port "$V" || { echo "$K must be a number from 1 to 65535"; exit 1; }; V=$((10#$V)) ;; esac
+    OLD=$(sed -n "s/^$K=//p" $CONF)
+    if [ "$K" = PRIVATE_HOST ] && [ "$V" != 127.0.0.1 ] && ! { [ -n "$V" ] && grep -qxF -- "$V" < <(hostname -I | tr -s ' ' '\n'); }; then
+      echo "PRIVATE_HOST must be an IP address on this server: one of $(hostname -I)"; exit 1
+    fi
+    case "$K" in API_PORT|WEB_PORT)
+      [ "$V" -ge 1024 ] || { echo "$K must be 1024 or higher: the Solopg services do not run as root"; exit 1; }
+      for O in PG_PORT POOLER_PORT API_PORT WEB_PORT; do
+        if [ "$O" != "$K" ] && [ "$(sed -n "s/^$O=//p" $CONF)" = "$V" ]; then echo "$K cannot be $V: that is already the $O"; exit 1; fi
+      done
+      if [ "$V" != "$OLD" ] && command -v ss >/dev/null 2>&1 && ss -ltnH | awk -v p=":$V" '{n=length($4); if (substr($4,n-length(p)+1)==p) f=1} END{exit !f}'; then echo "port $V is already in use on this server: nothing changed"; exit 1; fi ;;
+    esac
+    sed -i "s|^$K=.*|$K=$V|" $CONF; cat $CONF
+    case "$K" in API_PORT|WEB_PORT|PRIVATE_HOST)
+      if [ "$V" != "$OLD" ] && systemctl cat solopg-api >/dev/null 2>&1; then
+        if systemd-run --quiet --on-active=2 systemctl restart solopg-api solopg-web; then echo "restarting the Solopg API and dashboard"
+        else echo "could not schedule the restart: run 'systemctl restart solopg-api solopg-web'"; fi
+      fi ;;
+    esac ;;
+  adopt)   run db-adopt "$@" ;;
+  create)  run db-create "$@" ;;
+  drop)    run db-drop "$@" ;;
+  list)    run db-list ;;
+  url)     run db-url "$@" ;;
+  setup-pooler) run pooler-setup ;;
+  setup-public) run public-setup ;;
+  migrate) run neon-migrate "$@" ;;
+  *)       usage; [ -z "$cmd" ] || exit 1 ;;
+esac

@@ -1,0 +1,101 @@
+#!/bin/bash
+# shellcheck disable=SC1090,SC1091
+set -euo pipefail
+. "$(dirname "$(readlink -f "$0")")/lib"
+need_root
+SRC="${1:?usage: app-setup <source dir>}"
+APP=/opt/solopg-api
+ENVF=/etc/solopg-api.env
+ROLE=solopg_api
+[ -f /etc/solopg.conf ] || { echo "not set up yet: run 'solopg init'"; exit 1; }
+. /etc/solopg.conf
+valid_name "$ROLE"
+
+have=$(node -v 2>/dev/null || true)
+if ! { [[ "$have" =~ ^v([0-9]+) ]] && [ "${BASH_REMATCH[1]}" -ge 24 ]; }; then
+  curl -fsSL https://deb.nodesource.com/setup_24.x | bash -
+  apt-get install -y nodejs
+fi
+PNPM=$(sed -n 's/.*"packageManager": *"pnpm@\([^"]*\)".*/\1/p' "$SRC/package.json")
+[ -n "$PNPM" ] || { echo "no pnpm version in $SRC/package.json"; exit 1; }
+corepack enable
+corepack prepare "pnpm@$PNPM" --activate
+
+getent group solopg >/dev/null || groupadd --system solopg
+id solopg >/dev/null 2>&1 || useradd --system --gid solopg --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin solopg
+
+[ ! -e "$APP.old" ] || { rm -rf "${APP:?}"; mv "$APP.old" "$APP"; }
+rm -rf "${APP:?}.new"
+mkdir -p "$APP.new"
+tar -C "$SRC" --exclude=node_modules --exclude=.next --exclude=dist --exclude=apps/api/src/generated -cf - apps package.json pnpm-lock.yaml pnpm-workspace.yaml turbo.json | tar -C "$APP.new" -xf -
+chown -R root:root "$APP.new"
+chmod -R go-w "$APP.new"
+[ ! -e "$APP" ] || mv "$APP" "$APP.old"
+mv "$APP.new" "$APP"
+if ! (cd "$APP" && pnpm install --frozen-lockfile && pnpm --filter @solopg/api generate && pnpm --filter @solopg/api build && pnpm --filter @solopg/web build); then
+  rm -rf "${APP:?}"
+  [ ! -e "$APP.old" ] || mv "$APP.old" "$APP"
+  echo "the build failed: the previous $APP was put back if there was one"
+  exit 1
+fi
+rm -rf "${APP:?}.old"
+mkdir -p "$APP/apps/web/.next/cache"
+chown -R solopg:solopg "$APP/apps/web/.next/cache"
+
+registry_init
+have=$(P -c "select 1 from pg_roles where rolname='$ROLE'")
+if [ ! -f $ENVF ]; then
+  PW=$(openssl rand -hex 24)
+  verb=create; [ -z "$have" ] || verb=alter
+  P <<<"set log_statement = 'none'; set log_min_error_statement = 'panic'; set log_min_duration_statement = -1; set log_min_duration_sample = -1; set log_transaction_sample_rate = 0; set pg_stat_statements.track_utility = off; $verb role $ROLE login password '$PW';"
+  rm -f $ENVF.new
+  (umask 027; printf 'DATABASE_URL=postgres://%s:%s@127.0.0.1:%s/solopg?schema=api\nBETTER_AUTH_SECRET=%s\n' "$ROLE" "$PW" "$PG_PORT" "$(openssl rand -hex 32)" > $ENVF.new)
+  chgrp solopg $ENVF.new
+  mv $ENVF.new $ENVF
+else
+  [ -n "$have" ] || { echo "$ENVF exists but the $ROLE role does not: move $ENVF away and re-run"; exit 1; }
+  if grep -qE '^(BETTER_AUTH_URL|WEB_ORIGIN)=' $ENVF; then
+    rm -f $ENVF.new
+    (umask 027; grep -vE '^(BETTER_AUTH_URL|WEB_ORIGIN)=' $ENVF > $ENVF.new || [ $? -eq 1 ])
+    chgrp solopg $ENVF.new
+    mv $ENVF.new $ENVF
+  fi
+fi
+P -d solopg <<<"set client_min_messages = warning; grant connect on database solopg to $ROLE; create schema if not exists api; alter schema api owner to $ROLE"
+
+HBA="user: $ROLE ,db: solopg ,addr: localhost"
+(
+  cd "$PIGSTY_HOME"
+  if ! grep -qF "$HBA" pigsty.yml; then
+    pigsty_one_pg_hba_list
+    cp -p pigsty.yml pigsty.yml.solopg.bak
+    hba_add pg_hba_rules "{ $HBA ,auth: pwd ,title: 'solopg: api to its own database' ,order: 500 }"
+    pigsty_apply "setup-app" ./pgsql.yml -l "$CLUSTER" -t pg_hba,pg_reload
+  fi
+  grep -qE "^host +solopg +$ROLE +" /pg/data/pg_hba.conf || { echo "setup-app: /pg/data/pg_hba.conf has no rule letting $ROLE into solopg: check the playbook output"; exit 1; }
+)
+
+(set -a; . $ENVF; cd $APP && pnpm --filter @solopg/api migrate)
+
+T=$(mktemp)
+cp "$SRC/deploy/solopg-api.sudoers" "$T"
+visudo -cf "$T" || { rm -f "$T"; echo "the sudoers file did not validate: nothing installed"; exit 1; }
+install -m 0440 -o root -g root "$T" /etc/sudoers.d/.solopg-api.new
+rm -f "$T"
+mv /etc/sudoers.d/.solopg-api.new /etc/sudoers.d/solopg-api
+
+install -m 0644 "$SRC/deploy/solopg-api.service" "$SRC/deploy/solopg-web.service" /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable solopg-api solopg-web
+systemctl restart solopg-api solopg-web
+ok=
+for _ in $(seq 30); do
+  if systemctl is-active --quiet solopg-api && systemctl is-active --quiet solopg-web && curl -fsS -m 3 -o /dev/null "http://$PRIVATE_HOST:$API_PORT/health"; then ok=1; break; fi
+  sleep 1
+done
+[ -n "$ok" ] || { echo "the API or dashboard did not come up:"; journalctl -u solopg-api -u solopg-web -n 30 --no-pager; exit 1; }
+
+echo
+echo "Solopg is running. Open the dashboard at http://localhost:$WEB_PORT"
+echo "From your own machine: ssh -L $WEB_PORT:127.0.0.1:$WEB_PORT root@<this-server>"
+echo "The first visitor creates the only account."

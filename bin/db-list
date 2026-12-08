@@ -1,0 +1,20 @@
+#!/bin/bash
+set -euo pipefail
+# shellcheck source=/dev/null
+. "$(dirname "$(readlink -f "$0")")/lib"
+need_root
+cd /tmp
+TAB=$'\t'
+declare -A PARENT
+if registry_ready; then
+  while IFS="$TAB" read -r n p; do PARENT[$n]=$p; done < <(P -F "$TAB" -d solopg -c "select name, coalesce(parent, '-') from registry")
+fi
+PH="${PIGSTY_HOME:-}"
+while IFS="$TAB" read -r n o z; do
+  x=private; p=-; r=no
+  if (valid_name "$n") >/dev/null 2>&1; then
+    if [ -n "$PH" ] && grep -qF -- "db: $n ,addr: world" "$PH/pigsty.yml"; then x=exposed; fi
+    if [ -n "${PARENT[$n]+set}" ]; then p=${PARENT[$n]}; r=yes; fi
+  fi
+  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$n" "$o" "$z" "$x" "$p" "$r"
+done < <(P -F "$TAB" -c "select translate(d.datname, E'\t\n\r', '???'), translate(pg_get_userbyid(d.datdba), E'\t\n\r', '???'), replace(pg_size_pretty(pg_database_size(d.datname)),' ','') from pg_database d where not d.datistemplate and d.datname <> 'postgres' order by 1")

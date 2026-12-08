@@ -1,0 +1,12 @@
+#!/bin/bash
+set -euo pipefail
+# shellcheck source=/dev/null
+. "$(dirname "$(readlink -f "$0")")/lib"
+[ $# = 1 ] || { echo "usage: solopg url <database>"; exit 1; }
+N="$1"
+valid_name "$N"
+need_root
+cd /tmp
+registry_ready || { echo "there is no stored password for $N"; exit 1; }
+registry_get "$N" || { echo "there is no stored password for $N"; exit 1; }
+urls "$N" "$PW"

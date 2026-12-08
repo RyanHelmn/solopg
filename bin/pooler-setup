@@ -1,0 +1,29 @@
+#!/bin/bash
+set -euo pipefail
+# shellcheck source=/dev/null
+. "$(dirname "$(readlink -f "$0")")/lib"
+need_root
+cd "$PIGSTY_HOME"
+INI=/etc/pgbouncer/pgbouncer.ini
+DB=/etc/pgbouncer/database.txt
+[ -f "$DB" ] || { echo "$DB not found: is pgbouncer installed by Pigsty? nothing done"; exit 1; }
+pigsty_one_pg_hba_list
+LOOSE=$(grep -cE '^ *pgb_hba_rules:' pigsty.yml || true)
+HAVE=$(grep -cE '^ *pgb_hba_rules: *(\[ *\])? *(#.*)?$' pigsty.yml || true)
+{ [ "$LOOSE" = "$HAVE" ] && [ "$HAVE" -le 1 ]; } || { echo "pgb_hba_rules in pigsty.yml is not a single block-style or empty list: fix it by hand, nothing done"; exit 1; }
+CHANGED=0
+AQ=$(yml_get pgbouncer_auth_query)
+if [ "$AQ" != true ] || [ "$HAVE" = 0 ]; then
+  CHANGED=1
+  cp -p pigsty.yml pigsty.yml.solopg.bak
+  [ "$AQ" = true ] || yml_set pgbouncer_auth_query true
+  [ "$HAVE" = 1 ] || sed -E -i 's/^( *)pg_hba_rules: *(#.*)?$/\1pgb_hba_rules: []\n&/' pigsty.yml
+  pigsty_apply "setup-pooler" pgb_apply
+fi
+if ! grep -q '^\*' "$DB"; then
+  CHANGED=1
+  pgb_wildcard
+fi
+grep -qE '^auth_query' "$INI" || { echo "setup-pooler: pigsty.yml is updated but $INI has no auth_query line, so pgbouncer does not match it: check the playbook output"; exit 1; }
+grep -q '^\*' "$DB" || { echo "setup-pooler: $DB has no wildcard line, so pgbouncer will refuse new databases"; exit 1; }
+if [ $CHANGED = 1 ]; then echo "pooler set up: pooled connections work for databases solopg creates"; else echo "pooler already set up: nothing changed"; fi

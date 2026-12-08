@@ -1,0 +1,56 @@
+import { Body, Controller, Delete, Get, Header, HttpCode, Param, Post } from "@nestjs/common";
+import { CreateBranchDto } from "./dto/create-branch.dto.js";
+import { CreateDatabaseDto } from "./dto/create-database.dto.js";
+import { DatabasesService } from "./databases.service.js";
+
+@Controller("databases")
+export class DatabasesController {
+  constructor(private readonly databases: DatabasesService) {}
+
+  @Get()
+  list() {
+    return this.databases.list();
+  }
+
+  @Post()
+  @Header("Cache-Control", "no-store")
+  create(@Body() body: CreateDatabaseDto) {
+    return this.databases.create(body.name);
+  }
+
+  @Get(":name/urls")
+  @Header("Cache-Control", "no-store")
+  urls(@Param("name") name: string) {
+    return this.databases.urls(name);
+  }
+
+  @Delete(":name")
+  @HttpCode(204)
+  drop(@Param("name") name: string) {
+    return this.databases.drop(name);
+  }
+
+  @Post(":name/branches")
+  @Header("Cache-Control", "no-store")
+  branch(@Param("name") name: string, @Body() body: CreateBranchDto) {
+    return this.databases.branch(name, body.name, body.expose ?? false);
+  }
+
+  @Post(":name/branches/:branch/refresh")
+  @Header("Cache-Control", "no-store")
+  refresh(@Param("name") name: string, @Param("branch") branch: string) {
+    return this.databases.refresh(name, branch);
+  }
+
+  @Post(":name/expose")
+  @HttpCode(204)
+  expose(@Param("name") name: string) {
+    return this.databases.expose(name);
+  }
+
+  @Delete(":name/expose")
+  @HttpCode(204)
+  unexpose(@Param("name") name: string) {
+    return this.databases.unexpose(name);
+  }
+}

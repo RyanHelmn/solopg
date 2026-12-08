@@ -1,0 +1,55 @@
+#!/bin/bash
+set -euo pipefail
+# shellcheck source=/dev/null
+. "$(dirname "$(readlink -f "$0")")/lib"
+SRC="${1:?usage: db-branch <database> <branch> [--refresh] [--expose] [--yes]}"
+BR="${2:?usage: db-branch <database> <branch> [--refresh] [--expose] [--yes]}"
+REFRESH=0; EXPOSE=0; YES=0
+for a in "${@:3}"; do case "$a" in --refresh) REFRESH=1 ;; --expose) EXPOSE=1 ;; --yes) YES=1 ;; *) echo "unknown option $a"; exit 1 ;; esac; done
+NEW="${SRC}_${BR}"
+valid_name "$NEW"
+refuse_protected "$SRC"
+need_root
+cd /tmp
+{ registry_ready && registry_has "$SRC"; } || { echo "$SRC was not created by solopg: run 'solopg adopt $SRC' first, nothing done"; exit 1; }
+SKIP="'pg_catalog','information_schema','monitor'"
+ROWS="select coalesce(sum((xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %I.%I', schemaname, tablename), false, true, '')))[1]::text::bigint),0) from pg_tables where schemaname not in ($SKIP)"
+
+registry_init
+OWNER=$(db_owner "$SRC")
+[ -n "$OWNER" ] || { echo "database $SRC does not exist"; exit 1; }
+HAVE_DB=$(db_owner "$NEW")
+HAVE_ROLE=$(P -c "select 1 from pg_roles where rolname='$NEW'")
+if [ -n "$HAVE_DB" ]; then
+  [ $REFRESH = 1 ] || { echo "branch $NEW already exists: nothing done (use --refresh to wipe and re-copy it)"; exit 1; }
+fi
+if registry_has "$NEW"; then
+  [ "$(registry_parent "$NEW")" = "$SRC" ] || { echo "$NEW is not a branch of $SRC: nothing done"; exit 1; }
+elif [ -n "$HAVE_DB" ]; then
+  [ "$HAVE_DB" = "$OWNER" ] || { echo "$NEW is not a branch of $SRC (it belongs to another user): nothing done"; exit 1; }
+fi
+if [ -n "$HAVE_ROLE" ]; then registry_get "$NEW" || { echo "user $NEW already exists here and is not in the solopg registry: drop the user by hand, then re-run"; exit 1; }; fi
+if [ -n "$HAVE_DB" ]; then
+  confirm_drop "$NEW" "$YES"
+  P -c "drop database \"$NEW\" with (force)"
+fi
+if [ -z "$HAVE_ROLE" ]; then make_role "$NEW" "$SRC"; fi
+P -c "create database \"$NEW\""
+lock_db "$NEW"
+for e in $(safe_query "$SRC" "select extname from pg_extension where extname <> 'plpgsql'"); do valid_ext "$e"; P -d "$NEW" -c "create extension if not exists \"$e\"" 2>/dev/null || { echo "extension $e could not be created in $NEW: install it on this server, then re-run with --refresh"; exit 1; }; done
+P -c "alter database \"$NEW\" owner to \"$NEW\""
+
+echo "copying $SRC into $NEW..."
+# ordering: extensions must exist before the restore; COMMENT ON EXTENSION errors are expected (app user does not own extensions)
+OUT=$(mktemp); DUMP=0
+sudo -u postgres "$B"/pg_dump -Fc -N monitor "$SRC" | sudo -u postgres "$B"/pg_restore --no-owner --no-privileges --role="$NEW" -d "$NEW" 2>&1 | grep -v -E 'COMMENT ON EXTENSION|must be owner of extension|^$|errors ignored on restore|server "fs" already exists|CREATE SERVER fs|permission denied for table spatial_ref_sys|COPY public.spatial_ref_sys' > "$OUT" || DUMP=${PIPESTATUS[0]}
+[ "$DUMP" = 0 ] || { rm -f "$OUT"; echo "pg_dump of $SRC failed (exit $DUMP): $NEW is incomplete, fix the cause and re-run with --refresh"; exit 1; }
+[ ! -s "$OUT" ] || { cat "$OUT"; rm -f "$OUT"; echo "pg_restore reported the errors above: $NEW is incomplete, fix the cause and re-run with --refresh"; exit 1; }
+rm -f "$OUT"
+
+SR=$(safe_query "$SRC" "$ROWS"); NR=$(safe_query "$NEW" "$ROWS")
+echo "rows: $SRC=$SR $NEW=$NR"
+[ "$SR" = "$NR" ] || echo "warning: row counts differ (a live source can change during the copy): check $NEW before relying on it"
+echo "branch ready: $NEW has its own user and password"
+urls "$NEW" "$PW"
+if [ $EXPOSE = 1 ]; then "$(dirname "$0")/db-expose" "$NEW"; else echo "  not reachable from outside unless you run: solopg expose $NEW"; fi

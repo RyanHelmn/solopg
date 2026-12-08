@@ -1,0 +1,21 @@
+#!/bin/bash
+set -euo pipefail
+# shellcheck source=/dev/null
+. "$(dirname "$(readlink -f "$0")")/lib"
+[ $# = 1 ] || { echo "usage: solopg create <name>"; exit 1; }
+N="$1"
+valid_name "$N"
+need_root
+cd /tmp
+registry_init
+[ -z "$(db_owner "$N")" ] || { echo "database $N already exists: nothing done"; exit 1; }
+if [ -n "$(P -c "select 1 from pg_roles where rolname='$N'")" ]; then
+  PARENT=$(registry_parent "$N")
+  [ -z "$PARENT" ] || { echo "$N is registered as a branch of $PARENT: recreate it with 'solopg branch', nothing done"; exit 1; }
+  registry_get "$N" || { echo "user $N already exists here and is not in the solopg registry: nothing done"; exit 1; }
+else
+  make_role "$N"
+fi
+P -c "create database \"$N\" owner \"$N\""
+lock_db "$N"
+urls "$N" "$PW"

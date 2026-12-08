@@ -1,0 +1,16 @@
+handoff.md
+*.bak
+.idea/
+node_modules/
+dist/
+.next/
+.turbo/
+next-env.d.ts
+*.tsbuildinfo
+apps/api/src/generated/
+.env*
+setup/
+.foreman/
+.agents/
+.claude/
+skills-lock.json

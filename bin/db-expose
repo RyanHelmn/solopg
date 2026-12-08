@@ -1,0 +1,53 @@
+#!/bin/bash
+set -euo pipefail
+# shellcheck source=/dev/null
+. "$(dirname "$(readlink -f "$0")")/lib"
+D="${1:?usage: solopg expose|unexpose <database>}"
+OFF=0; [ "${2:-}" = "--off" ] && OFF=1
+valid_name "$D"
+[ $OFF = 1 ] || refuse_protected "$D"
+cd /tmp
+U=$(db_owner "$D")
+[ -n "$U" ] || { echo "database $D does not exist"; exit 1; }
+(valid_name "$U") >/dev/null 2>&1 || { echo "the owner of $D is not a name Solopg can manage: nothing done"; exit 1; }
+if [ $OFF = 0 ]; then { registry_ready && registry_has "$D"; } || { echo "$D was not created by solopg: run 'solopg adopt $D' first, nothing done"; exit 1; }; fi
+cd "$PIGSTY_HOME"
+# shortcut: assumes a single cluster with one pg_hba_rules list, upgrade when multi-cluster installs need it
+KEYS='^( *)(pgb_hba_rules|pg_hba_rules): *(\[ *\])? *(#.*)?$'
+MATCH="user: $U ,db: $D ,addr: world"
+HAVE=$(grep -c "$MATCH" pigsty.yml || true)
+public_urls() {
+  echo "pooled: postgres://$U:<password>@$PUBLIC_HOST:$POOLER_PORT/$D?sslmode=verify-full"
+  echo "direct: postgres://$U:<password>@$PUBLIC_HOST:$PG_PORT/$D?sslmode=require"
+}
+if [ $OFF = 1 ]; then
+  [ "$HAVE" != 0 ] || { echo "$D is already private"; exit 0; }
+  cp -p pigsty.yml pigsty.yml.solopg.bak
+  sed -i "/$MATCH/d" pigsty.yml
+  hba_collapse
+else
+  [ -n "$PUBLIC_HOST" ] || { echo "no public hostname configured: solopg config set PUBLIC_HOST <hostname>"; exit 1; }
+  [ "$HAVE" -lt 2 ] || { echo "$D is already exposed"; public_urls; exit 0; }
+  [ "$(grep -cE "$KEYS" pigsty.yml)" = 2 ] || { echo "expected one pgb_hba_rules list and one pg_hba_rules list in pigsty.yml: nothing done"; exit 1; }
+  cp -p pigsty.yml pigsty.yml.solopg.bak
+  sed -i "/$MATCH/d" pigsty.yml
+  hba_add 'pgb_hba_rules|pg_hba_rules' "{ $MATCH ,auth: ssl ,title: 'solopg: $D exposed over tls' ,order: 500 }"
+fi
+LOG=$(mktemp)
+apply() { ./pgsql.yml -l "$CLUSTER" -t pg_hba,pg_reload,pgbouncer_hba,pgbouncer_reload >> "$LOG" 2>&1; }
+undo() {
+  cp -p pigsty.yml.solopg.bak pigsty.yml
+  if apply; then echo "$1: change undone, pigsty.yml and the live rules are back as they were (log: $LOG)"
+  else echo "$1: pigsty.yml was restored from pigsty.yml.solopg.bak but re-applying it failed, so the live access rules may not match it: check $LOG before trusting 'solopg status'"; fi
+  exit 1
+}
+apply || { tail -25 "$LOG"; undo "failed to apply"; }
+LIVE=$(cat /etc/pgbouncer/pgb_hba.conf /pg/data/pg_hba.conf | grep -cE "^hostssl +$D +$U +" || true)
+if [ $OFF = 1 ]; then
+  [ "$LIVE" = 0 ] || undo "$D still has $LIVE public rule(s) live"
+  echo "$D is private: new connections from outside are refused, ones already open stay until they disconnect"
+else
+  [ "$LIVE" = 2 ] || undo "expected 2 live rules for $D, found $LIVE"
+  echo "$D is exposed over TLS"; public_urls
+fi
+rm -f "$LOG"

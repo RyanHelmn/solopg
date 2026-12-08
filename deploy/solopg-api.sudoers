@@ -1,0 +1,17 @@
+Cmnd_Alias SOLOPG_API = \
+    /usr/local/bin/solopg list "", \
+    /usr/local/bin/solopg status "", \
+    /usr/local/bin/solopg config "", \
+    /usr/local/bin/solopg create *, \
+    /usr/local/bin/solopg url *, \
+    /usr/local/bin/solopg drop *, \
+    /usr/local/bin/solopg branch *, \
+    /usr/local/bin/solopg expose *, \
+    /usr/local/bin/solopg unexpose *, \
+    /usr/local/bin/solopg config set CLUSTER *, \
+    /usr/local/bin/solopg config set PRIVATE_HOST *, \
+    /usr/local/bin/solopg config set PUBLIC_HOST *, \
+    /usr/local/bin/solopg config set API_PORT *, \
+    /usr/local/bin/solopg config set WEB_PORT *
+
+solopg ALL = (root) NOPASSWD: SOLOPG_API

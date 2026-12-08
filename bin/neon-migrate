@@ -1,0 +1,67 @@
+#!/bin/bash
+set -euo pipefail
+# shellcheck source=/dev/null
+. "$(dirname "$(readlink -f "$0")")/lib"
+NAME="${1:?usage: neon-migrate <name> [--refresh] [--yes]}"
+REFRESH=0; YES=0
+for a in "${@:2}"; do case "$a" in --refresh) REFRESH=1 ;; --yes) YES=1 ;; *) echo "unknown option $a"; exit 1 ;; esac; done
+valid_name "$NAME"
+refuse_protected "$NAME"
+need_root
+read -rsp "Paste the Neon DIRECT connection string and press Enter: " SRC; echo
+[[ "$SRC" == *-pooler* ]] && { echo "that is the pooled string: remove -pooler from the hostname"; exit 1; }
+cd /tmp
+SKIP="'pg_catalog','information_schema','monitor'"
+ROWS="select coalesce(sum((xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %I.%I', schemaname, tablename), false, true, '')))[1]::text::bigint),0) from pg_tables where schemaname not in ($SKIP)"
+TABS="select count(*) from pg_tables where schemaname not in ($SKIP)"
+
+HAVE_DB=$(P -c "select 1 from pg_database where datname='$NAME'")
+HAVE_ROLE=$(P -c "select 1 from pg_roles where rolname='$NAME'")
+if [ $REFRESH = 1 ]; then
+  [ -n "$HAVE_ROLE" ] || { echo "user $NAME does not exist yet: run without --refresh first"; exit 1; }
+else
+  [ -z "$HAVE_DB" ] || { echo "database $NAME already exists here: nothing done (use --refresh to wipe and re-copy it)"; exit 1; }
+  [ -z "$HAVE_ROLE" ] || { echo "user $NAME already exists here: nothing done"; exit 1; }
+fi
+echo "source: postgres $("$B"/psql "$SRC" -XAtc 'show server_version')"
+EXTS=$("$B"/psql "$SRC" -XAtc "select extname from pg_extension where extname not in ('plpgsql','neon','neon_utils','pg_session_jwt')")
+for e in $EXTS; do
+  valid_ext "$e"
+  [ -n "$(P -c "select 1 from pg_available_extensions where name='$e'")" ] || { echo "extension '$e' is used on Neon but not installed here: nothing done"; exit 1; }
+done
+echo "extensions: ${EXTS:-none}"
+
+if [ $REFRESH = 1 ]; then
+  confirm_drop "$NAME" "$YES"
+  echo "refresh: dropping the existing copy of $NAME (user and password are kept)"
+  P -c "drop database if exists \"$NAME\" with (force)"
+else
+  registry_init
+  make_role "$NAME"
+fi
+P -c "create database \"$NAME\""
+if [ $REFRESH = 0 ]; then urls "$NAME" "$PW"; fi
+lock_db "$NAME"
+for e in $EXTS; do P -d "$NAME" -c "create extension if not exists \"$e\""; done
+P -c "alter database \"$NAME\" owner to \"$NAME\""
+
+echo "copying data..."
+# ordering: role and extensions must exist before the restore; COMMENT ON EXTENSION errors are expected (app user does not own extensions)
+OUT=$(mktemp); DUMP=0
+"$B"/pg_dump "$SRC" --no-owner --no-privileges -Fc | sudo -u postgres "$B"/pg_restore --no-owner --no-privileges --role="$NAME" -d "$NAME" 2>&1 | grep -v -E 'COMMENT ON EXTENSION|must be owner of extension|^$|errors ignored on restore' > "$OUT" || DUMP=${PIPESTATUS[0]}
+[ "$DUMP" = 0 ] || { rm -f "$OUT"; echo "pg_dump of the Neon database failed (exit $DUMP): $NAME is incomplete, fix the cause and re-run with --refresh"; exit 1; }
+[ ! -s "$OUT" ] || { cat "$OUT"; rm -f "$OUT"; echo "pg_restore reported the errors above: $NAME is incomplete, fix the cause and re-run with --refresh"; exit 1; }
+rm -f "$OUT"
+
+ST=$("$B"/psql "$SRC" -XAtc "$TABS"); NT=$(safe_query "$NAME" "$TABS")
+SR=$("$B"/psql "$SRC" -XAtc "$ROWS"); NR=$(safe_query "$NAME" "$ROWS")
+echo "tables: neon=$ST new=$NT"
+echo "rows:   neon=$SR new=$NR"
+[ "$ST $SR" = "$NT $NR" ] || echo "warning: table or row counts differ (a live source can change during the copy): check $NAME before relying on it"
+for e in $EXTS; do echo "extension $e: neon=$("$B"/psql "$SRC" -XAtc "select extversion from pg_extension where extname='$e'") new=$(safe_query "$NAME" "select extversion from pg_extension where extname='$e'")"; done
+echo
+if [ $REFRESH = 1 ]; then
+  echo "refreshed: the connection URLs and password are unchanged"
+else
+  echo "the connection URLs and password are shown above, before the copy"
+fi

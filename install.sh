@@ -8,7 +8,10 @@ SRC=$(dirname "$(readlink -f "${BASH_SOURCE[0]:-/nonexistent}")")
 if [ ! -f "$SRC/bin/solopg" ]; then
   SRC=$(mktemp -d)
   trap 'rm -rf "${SRC:?}"' EXIT
-  curl -fsSL "https://github.com/$REPO/archive/refs/heads/main.tar.gz" | tar -xz --strip-components=1 -C "$SRC"
+  TAG=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null | sed -n 's/.*"tag_name": *"\([A-Za-z0-9._-]*\)".*/\1/p' | head -1 || true)
+  curl -fsSL "https://github.com/$REPO/archive/refs/${TAG:+tags/$TAG}${TAG:-heads/main}.tar.gz" | tar -xz --strip-components=1 -C "$SRC"
+  echo "${TAG:-main}" > "$SRC/VERSION"
+  if [ -n "$TAG" ]; then bash "$SRC/install.sh"; exit; fi
 fi
 
 if bash "$SRC/bin/detect" >/dev/null 2>&1; then
@@ -42,11 +45,12 @@ chmod +x "$DEST"/bin.new/*
 rm -rf "${DEST:?}/bin"
 mv "$DEST/bin.new" "$DEST/bin"
 ln -sf "$DEST/bin/solopg" /usr/local/bin/solopg
+cp "$SRC/VERSION" "$DEST/VERSION" 2>/dev/null || echo dev > "$DEST/VERSION"
 
 grep -qs '^WEB_PORT=' $CONF || /usr/local/bin/solopg init
 for k in DASHBOARD_HOST DASHBOARD_EMAIL; do grep -q "^$k=" $CONF || echo "$k=" >> $CONF; done
 /usr/local/bin/solopg setup-pooler || { echo "solopg setup-pooler failed: see above, fix it and re-run install.sh"; exit 1; }
-if [ -n "$(sed -n 's/^PUBLIC_HOST=//p' $CONF)" ]; then
+if [ -n "$(sed -n 's/^PUBLIC_HOST=//p' $CONF)" ] && [ ! -f /etc/solopg-tls/server.crt ] && ( : </dev/tty ) 2>/dev/null; then
   /usr/local/bin/solopg setup-public || { echo "solopg setup-public failed: see above, fix it and re-run install.sh"; exit 1; }
 fi
 bash "$DEST/bin/app-setup" "$SRC"

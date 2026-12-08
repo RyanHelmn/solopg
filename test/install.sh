@@ -125,6 +125,9 @@ t "api hba rule count" [ "$(grep -c 'user: solopg_api ,db: solopg ,addr: localho
 t "hba playbook run count" [ "$(grep -c '^pgsql.yml -l pg-meta -t pg_hba,pg_reload$' $CALLS)" = 1 ]
 t "api hba rule not live" grep -qE '^host +solopg +solopg_api +' /pg/data/pg_hba.conf
 
+t "installed version is not recorded" [ "$(cat /opt/solopg/VERSION)" = dev ]
+t "solopg version does not print it" grep -qx 'version=dev' <<<"$(/opt/solopg/bin/solopg.real version)"
+
 echo "--- 4 third run keeps the env file and the password, and builds from a fresh tree"
 cp /etc/solopg-api.env /root/env.before
 touch /opt/solopg-api/stale /opt/solopg-api/apps/web/.next/cache/planted

@@ -62,6 +62,12 @@ case "$cmd" in
     printf 'PIGSTY_HOME=%s\nCLUSTER=%s\nPRIVATE_HOST=%s\nPUBLIC_HOST=%s\nPG_PORT=%s\nPOOLER_PORT=%s\nAPI_PORT=%s\nWEB_PORT=%s\nDASHBOARD_HOST=%s\nDASHBOARD_EMAIL=%s\n' "$PH" "$(val cluster)" "$PRIV" "$PUB" "$(val postgres_port)" "$(val pooler_port)" "$API" "$WEB" "$DH" "$DE" > $CONF
     echo "saved $CONF"; echo; usage ;;
   status)  exec "$ROOT/detect" ;;
+  version)
+    echo "version=$(cat "$ROOT/../VERSION" 2>/dev/null || echo unknown)"
+    echo "updating=$(systemctl is-active --quiet solopg-update 2>/dev/null && echo yes || echo no)" ;;
+  update-start)
+    [ "$(id -u)" = 0 ] || { echo "run as root"; exit 1; }
+    systemd-run --quiet --collect --unit=solopg-update --setenv=HOME=/root --setenv=PATH="$PATH" /usr/local/bin/solopg update ;;
   update)  exec bash -c 'curl -fsSL https://raw.githubusercontent.com/RyanHelmn/solopg/main/install.sh | bash' ;;
   branch)  run db-branch "$@" ;;
   expose)   run db-expose "${1:-}" ;;

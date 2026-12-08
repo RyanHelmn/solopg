@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { BrandLogo } from "@/components/brand-logo";
 import { NavLinks } from "./nav-links";
 import { SignOutButton } from "./sign-out-button";
+import { UpdateNotice } from "./update-notice";
 
 export function AppShell({ email, children }: { email: string; children: ReactNode }) {
   return (
@@ -10,6 +11,7 @@ export function AppShell({ email, children }: { email: string; children: ReactNo
         <BrandLogo className="px-3" />
         <NavLinks />
         <div className="grid gap-2 md:mt-auto">
+          <UpdateNotice />
           <p className="truncate px-3 font-mono text-xs text-muted-foreground" title={email}>
             {email}
           </p>

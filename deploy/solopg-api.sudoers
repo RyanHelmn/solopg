@@ -1,6 +1,8 @@
 Cmnd_Alias SOLOPG_API = \
     /usr/local/bin/solopg list "", \
     /usr/local/bin/solopg status "", \
+    /usr/local/bin/solopg version "", \
+    /usr/local/bin/solopg update-start "", \
     /usr/local/bin/solopg config "", \
     /usr/local/bin/solopg create *, \
     /usr/local/bin/solopg url *, \

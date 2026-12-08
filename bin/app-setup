@@ -84,7 +84,7 @@ systemctl enable solopg-api solopg-web
 systemctl restart solopg-api solopg-web
 ok=
 for _ in $(seq 30); do
-  if systemctl is-active --quiet solopg-api && systemctl is-active --quiet solopg-web && curl -fsS -m 3 -o /dev/null "http://127.0.0.1:$API_PORT/health"; then ok=1; break; fi
+  if systemctl is-active --quiet solopg-api && systemctl is-active --quiet solopg-web && curl -fs -m 3 -o /dev/null "http://127.0.0.1:$API_PORT/health"; then ok=1; break; fi
   sleep 1
 done
 [ -n "$ok" ] || { echo "the API or dashboard did not come up:"; journalctl -u solopg-api -u solopg-web -n 30 --no-pager; exit 1; }

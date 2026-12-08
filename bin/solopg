@@ -21,6 +21,7 @@ solopg: create, branch and share Postgres databases on a Pigsty server you own
   solopg setup-pooler                make pooled connections work for new databases  (run as root)
   solopg setup-public                install a TLS certificate and open the ports for public access  (run as root)
   solopg migrate <name>              copy a Neon database onto this server   (--refresh to re-copy, --yes to skip the question)
+  solopg update                      install the latest Solopg from GitHub  (run as root)
 EOF
 }
 valid_port() { [[ "$1" =~ ^[0-9]{1,5}$ ]] && [ "$((10#$1))" -ge 1 ] && [ "$((10#$1))" -le 65535 ]; }
@@ -49,6 +50,7 @@ case "$cmd" in
     printf 'PIGSTY_HOME=%s\nCLUSTER=%s\nPRIVATE_HOST=%s\nPUBLIC_HOST=%s\nPG_PORT=%s\nPOOLER_PORT=%s\nAPI_PORT=%s\nWEB_PORT=%s\n' "$PH" "$(val cluster)" "$PRIV" "$PUB" "$(val postgres_port)" "$(val pooler_port)" "$API" "$WEB" > $CONF
     echo "saved $CONF"; echo; usage ;;
   status)  exec "$ROOT/detect" ;;
+  update)  exec bash -c 'curl -fsSL https://raw.githubusercontent.com/RyanHelmn/solopg/main/install.sh | bash' ;;
   branch)  run db-branch "$@" ;;
   expose)   run db-expose "${1:-}" ;;
   unexpose) run db-expose "${1:-}" --off ;;

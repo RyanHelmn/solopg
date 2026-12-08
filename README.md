@@ -85,6 +85,7 @@ You can change the dashboard's port in Settings. The two services restart on the
 | `solopg setup-pooler` | Make pooled connections work for new databases |
 | `solopg setup-public` | Install a TLS certificate and open the pooler port |
 | `solopg migrate <name>` | Copy a Neon database onto this server (`--refresh`, `--yes`) |
+| `solopg update` | Install the latest Solopg from GitHub. Your databases, settings and account are kept |
 
 ## How it is built
 

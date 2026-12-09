@@ -13,8 +13,8 @@ refuse_protected "$N"
 registered "$N"
 HAVE_ROLE=$(P -c "select 1 from pg_roles where rolname='$N'")
 [ -n "$HAVE_ROLE" ] || { echo "user $N does not exist: nothing done"; exit 1; }
-PRIV=$(P -c "select 1 from pg_roles r where r.rolname='$N' and (r.rolsuper or r.rolcreaterole or r.rolreplication or r.rolbypassrls or exists (select 1 from pg_roles g where g.oid <> r.oid and (g.rolsuper or g.rolname in ('pg_execute_server_program','pg_write_server_files','pg_read_server_files')) and pg_has_role(r.oid, g.oid, 'member')))")
-[ -z "$PRIV" ] || { echo "user $N is a privileged role (superuser, createrole, replication or bypassrls, or a member of a role that is a superuser or can run programs or read and write files on the server): solopg will not hand out its password, nothing done"; exit 1; }
+PRIV=$(P -c "select 1 from pg_roles r where r.rolname='$N' and (r.rolsuper or r.rolcreaterole or r.rolreplication or r.rolbypassrls or exists (select 1 from pg_roles g where g.oid <> r.oid and (g.rolsuper or g.rolcreaterole or g.rolbypassrls or g.rolname in ('pg_execute_server_program','pg_write_server_files','pg_read_server_files','pg_write_all_data','pg_read_all_data')) and pg_has_role(r.oid, g.oid, 'member')))")
+[ -z "$PRIV" ] || { echo "user $N is a privileged role (superuser, createrole, replication or bypassrls, or a member of a role that is one of those or can run programs, read and write files or reach every database's data on the server): solopg will not hand out its password, nothing done"; exit 1; }
 if [ $YES = 0 ]; then
   ( : </dev/tty ) 2>/dev/null || { echo "no terminal to confirm on: nothing changed, re-run with --yes"; exit 1; }
   read -rp "the old password stops working at once; type $N to give it a new one: " a </dev/tty

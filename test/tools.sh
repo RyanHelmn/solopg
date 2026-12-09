@@ -171,7 +171,11 @@ q -c "revoke pg_read_server_files from app" -c "create role progs" -c "grant pg_
 refuse "rotate a user that can run programs through a group" "is a privileged role" $F rotate app --yes
 q -c "revoke team from app" -c "create role boss superuser" -c "grant boss to app"
 refuse "rotate a member of a superuser" "is a privileged role" $F rotate app --yes
-q -c "revoke boss from app"
+q -c "revoke boss from app" -c "grant pg_read_all_data to app"
+refuse "rotate a user that can read every database" "is a privileged role" $F rotate app --yes
+q -c "revoke pg_read_all_data from app" -c "create role maker createrole" -c "grant maker to app"
+refuse "rotate a member of a role that can create roles" "is a privileged role" $F rotate app --yes
+q -c "revoke maker from app"
 t "refused rotates kept the password" tcp "$PW4" app app
 cat > /usr/local/bin/openssl <<'P'
 #!/bin/bash

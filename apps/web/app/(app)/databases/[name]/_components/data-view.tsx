@@ -1,23 +1,26 @@
 "use client";
 
-import { useCallback } from "react";
 import { QueryError } from "@/components/query-error";
 import { cn } from "@/lib/utils";
 import type { TableRows } from "../_hooks/use-table-rows";
-import { rowsStatus } from "../_lib/format";
-import type { SchemaTable, Sort } from "../_lib/types";
+import type { GridEdit } from "../_lib/grid";
+import type { GridData } from "../_lib/grid-data";
+import type { Sort } from "../_lib/types";
 import { DataGrid } from "./data-grid";
 import { RowsSkeleton } from "./rows-skeleton";
 
-type Props = { table: SchemaTable; sort: Sort | null; filtered: boolean; onSort: (column: string) => void; state: TableRows; resetKey: string };
+type Props = {
+  query: TableRows;
+  grid: GridData | null;
+  edit: GridEdit | undefined;
+  sort: Sort | null;
+  filtered: boolean;
+  onSort: (column: string) => void;
+  resetKey: string;
+  ariaLabel: string;
+};
 
-export function DataView({ table, sort, filtered, onSort, state, resetKey }: Props) {
-  const { query, columns, rows } = state;
-  const { hasNextPage, isFetching, isError, fetchNextPage } = query;
-  const loadMore = useCallback(() => {
-    if (hasNextPage && !isFetching && !isError) void fetchNextPage();
-  }, [hasNextPage, isFetching, isError, fetchNextPage]);
-
+export function DataView({ query, grid, edit, sort, filtered, onSort, resetKey, ariaLabel }: Props) {
   if (query.isPending && !query.error) return <RowsSkeleton />;
   return (
     <>
@@ -26,26 +29,19 @@ export function DataView({ table, sort, filtered, onSort, state, resetKey }: Pro
           <QueryError title="Could not load rows" error={query.error} onRetry={() => query.refetch()} />
         </div>
       )}
-      {query.data && (
-        <>
-          <div className={cn("min-h-0 flex-1", query.isPlaceholderData && "opacity-60")} aria-busy={query.isPlaceholderData}>
-            <DataGrid
-              columns={columns}
-              rows={rows}
-              sort={sort}
-              onSort={onSort}
-              onEndReached={loadMore}
-              loadingMore={query.isFetchingNextPage}
-              hasMore={query.hasNextPage}
-              resetKey={resetKey}
-              emptyMessage={filtered ? "No rows match these filters." : "This table has no rows."}
-              ariaLabel={`Rows of ${table.schema}.${table.name}`}
-            />
-          </div>
-          <p role="status" className="border-t px-4 py-1.5 text-xs text-muted-foreground">
-            {rowsStatus({ loaded: rows.length, hasMore: query.hasNextPage, estimate: filtered ? null : table.estimatedRows })}
-          </p>
-        </>
+      {grid && (
+        <div className={cn("min-h-0 flex-1", query.isPlaceholderData && "opacity-60")} aria-busy={query.isPlaceholderData}>
+          <DataGrid
+            columns={grid.columns}
+            rows={grid.rows}
+            sort={sort}
+            onSort={onSort}
+            edit={edit}
+            resetKey={resetKey}
+            emptyMessage={filtered ? "No rows match these filters." : "This table has no rows."}
+            ariaLabel={ariaLabel}
+          />
+        </div>
       )}
     </>
   );

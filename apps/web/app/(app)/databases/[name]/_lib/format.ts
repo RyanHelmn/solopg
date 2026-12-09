@@ -4,9 +4,9 @@ export function formatCompact(count: number) {
   return `${Math.round((count / Number(size)) * 10) / 10}${suffix}`;
 }
 
-export function rowsStatus({ loaded, hasMore, estimate }: { loaded: number; hasMore: boolean; estimate: number | null }) {
-  const count = loaded.toLocaleString("en-US");
-  if (!hasMore) return loaded === 1 ? "1 row" : `All ${count} rows`;
-  if (estimate === null || estimate < loaded) return `Showing ${count} rows`;
-  return `Showing ${count} of about ${formatCompact(estimate)} rows`;
+export function rangeLabel({ offset, count, hasMore, estimate }: { offset: number; count: number; hasMore: boolean; estimate: number | null }) {
+  if (count === 0) return "0 rows";
+  const end = offset + count;
+  const range = `${(offset + 1).toLocaleString("en-US")}–${end.toLocaleString("en-US")}`;
+  return hasMore && estimate !== null && estimate > end ? `${range} of about ${formatCompact(estimate)}` : range;
 }

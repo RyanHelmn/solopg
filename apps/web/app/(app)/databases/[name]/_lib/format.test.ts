@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { formatCompact, rowsStatus } from "./format";
+import { formatCompact, rangeLabel } from "./format";
 
 it("formats counts compactly", () => {
   expect(formatCompact(42)).toBe("42");
@@ -8,8 +8,9 @@ it("formats counts compactly", () => {
   expect(formatCompact(3_400_000)).toBe("3.4M");
 });
 
-it("describes how many rows are loaded", () => {
-  expect(rowsStatus({ loaded: 300, hasMore: true, estimate: 12_400 })).toBe("Showing 300 of about 12.4k rows");
-  expect(rowsStatus({ loaded: 300, hasMore: true, estimate: null })).toBe("Showing 300 rows");
-  expect(rowsStatus({ loaded: 42, hasMore: false, estimate: 40 })).toBe("All 42 rows");
+it("describes the range on the page", () => {
+  expect(rangeLabel({ offset: 0, count: 50, hasMore: true, estimate: 5000 })).toBe("1–50 of about 5k");
+  expect(rangeLabel({ offset: 50, count: 50, hasMore: true, estimate: null })).toBe("51–100");
+  expect(rangeLabel({ offset: 100, count: 12, hasMore: false, estimate: 5000 })).toBe("101–112");
+  expect(rangeLabel({ offset: 0, count: 0, hasMore: false, estimate: null })).toBe("0 rows");
 });

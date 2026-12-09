@@ -12,13 +12,11 @@ type Props = { tables: SchemaTable[]; selectedKey: string; onSelect: (key: strin
 export function TableList({ tables, selectedKey, onSelect }: Props) {
   const [search, setSearch] = useState("");
   const term = search.trim().toLowerCase();
-  const visible = tables.filter((table) => tableKey(table).toLowerCase().includes(term));
-  const schemas = [...new Set(visible.map((table) => table.schema))];
-  const grouped = new Set(tables.map((table) => table.schema)).size > 1;
+  const visible = tables.filter((table) => table.name.toLowerCase().includes(term));
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="relative p-3">
-        <SearchIcon className="pointer-events-none absolute top-1/2 left-5.5 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="relative mx-3 mt-3 mb-2">
+        <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
         <Input
           type="search"
           aria-label="Search tables"
@@ -32,23 +30,16 @@ export function TableList({ tables, selectedKey, onSelect }: Props) {
         {visible.length === 0 ? (
           <p className="px-2 py-4 text-sm text-muted-foreground">No tables match “{search.trim()}”.</p>
         ) : (
-          schemas.map((schema) => (
-            <section key={schema} aria-label={grouped ? schema : undefined} className="grid gap-0.5">
-              {grouped && (
-                <h2 className="px-2 pt-3 pb-1 text-xs font-medium tracking-wide text-muted-foreground uppercase">{schema}</h2>
-              )}
-              {visible
-                .filter((table) => table.schema === schema)
-                .map((table) => (
-                  <TableListItem
-                    key={tableKey(table)}
-                    table={table}
-                    selected={tableKey(table) === selectedKey}
-                    onSelect={() => onSelect(tableKey(table))}
-                  />
-                ))}
-            </section>
-          ))
+          <div className="grid gap-0.5">
+            {visible.map((table) => (
+              <TableListItem
+                key={tableKey(table)}
+                table={table}
+                selected={tableKey(table) === selectedKey}
+                onSelect={() => onSelect(tableKey(table))}
+              />
+            ))}
+          </div>
         )}
       </nav>
     </div>

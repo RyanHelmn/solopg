@@ -1,26 +1,38 @@
 import { ArrowDownIcon, ArrowUpDownIcon, ArrowUpIcon } from "lucide-react";
+import { Checkbox } from "@/components/ui/checkbox";
 import { cn } from "@/lib/utils";
 import { isNumericType } from "../_lib/column-types";
-import { GUTTER_WIDTH, HEADER_HEIGHT, type GridTable } from "../_lib/grid";
+import { CHECK_WIDTH, HEADER_HEIGHT, type GridEdit, type GridTable } from "../_lib/grid";
 import type { Column, Sort } from "../_lib/types";
 
-type Props = { table: GridTable; columns: Column[]; sort: Sort | null; onSort?: (column: string) => void };
+type Props = { table: GridTable; columns: Column[]; sort: Sort | null; onSort?: (column: string) => void; edit: GridEdit | null };
 
 function ariaSort(sort: Sort | null, name: string) {
   if (sort?.column !== name) return "none";
   return sort.dir === "asc" ? "ascending" : "descending";
 }
 
-export function GridHeader({ table, columns, sort, onSort }: Props) {
+export function GridHeader({ table, columns, sort, onSort, edit }: Props) {
   const headers = table.getHeaderGroups()[0]?.headers ?? [];
+  const selectable = edit?.meta.filter((meta) => meta.kind !== "deleted") ?? [];
+  const offset = edit ? 2 : 1;
   return (
     <div role="row" aria-rowindex={1} className="sticky top-0 z-10 flex border-b bg-background" style={{ height: HEADER_HEIGHT }}>
-      <div
-        role="columnheader"
-        aria-label="Row number"
-        className="sticky left-0 z-20 shrink-0 border-r border-border/60 bg-background"
-        style={{ width: GUTTER_WIDTH }}
-      />
+      {edit && (
+        <div
+          role="columnheader"
+          aria-colindex={1}
+          className="sticky left-0 z-20 flex shrink-0 items-center justify-center bg-background"
+          style={{ width: CHECK_WIDTH }}
+        >
+          <Checkbox
+            aria-label="Select all rows"
+            disabled={selectable.length === 0}
+            checked={selectable.length > 0 && selectable.every((meta) => edit.ticked.includes(meta.id))}
+            onCheckedChange={(checked) => edit.onTickAll(checked === true)}
+          />
+        </div>
+      )}
       {headers.map((header, index) => {
         const column = columns[index];
         const numeric = isNumericType(column.type);
@@ -37,7 +49,7 @@ export function GridHeader({ table, columns, sort, onSort }: Props) {
           <div
             key={header.id}
             role="columnheader"
-            aria-colindex={index + 2}
+            aria-colindex={index + offset}
             aria-sort={onSort ? ariaSort(sort, column.name) : undefined}
             className="relative shrink-0 border-r border-border/60"
             style={{ width: header.getSize() }}

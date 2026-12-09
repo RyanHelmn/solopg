@@ -2,7 +2,7 @@
 
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useMemo } from "react";
-import { toSearch, type ExplorerState } from "../_lib/explorer-url";
+import { parseLimit, parseOffset, toSearch, type ExplorerState } from "../_lib/explorer-url";
 import { parseFilters } from "../_lib/filters";
 
 export function useExplorerParams() {
@@ -14,9 +14,10 @@ export function useExplorerParams() {
     const sort = query.get("sort");
     return {
       table: query.get("table"),
-      view: query.get("view") === "columns" ? "columns" : "data",
       sort: sort ? { column: sort, dir: query.get("dir") === "desc" ? "desc" : "asc" } : null,
       filters: parseFilters(query.get("filters")),
+      limit: parseLimit(query.get("limit")),
+      offset: parseOffset(query.get("offset")),
     };
   }, [search]);
   const navigate = (next: ExplorerState) => router.push(`${pathname}${toSearch(next)}`);

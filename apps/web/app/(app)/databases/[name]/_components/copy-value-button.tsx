@@ -10,8 +10,8 @@ export function CopyValueButton({ value }: { value: string }) {
   return (
     <Button
       type="button"
-      variant="outline"
-      size="sm"
+      variant="ghost"
+      size="toolbar"
       onClick={async () => {
         try {
           await navigator.clipboard.writeText(value);

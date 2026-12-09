@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useSyncExternalStore } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { Schema } from "../_lib/types";
+import { clearSaves } from "../_lib/saves";
+import type { RowsPage, Schema } from "../_lib/types";
 import { TablesView } from "./tables-view";
 
 const nav = vi.hoisted(() => {
@@ -31,33 +32,78 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(useSyncExternalStore(nav.subscribe, nav.get)),
 }));
 
-const column = (name: string, type = "text") => ({ name, type, nullable: false, default: null, primaryKey: name === "id" });
+const column = (name: string, type = "text", primaryKey = name === "id", nullable = name !== "id") => ({
+  name,
+  type,
+  nullable,
+  default: null,
+  primaryKey,
+});
 
-const schema: Schema = {
-  tables: [
-    { schema: "public", name: "orders", kind: "table", estimatedRows: 12_400, columns: [column("id", "integer"), column("status")] },
-    { schema: "public", name: "customers", kind: "table", estimatedRows: 40, columns: [column("id", "integer"), column("email")] },
-    { schema: "public", name: "active_orders", kind: "view", estimatedRows: null, columns: [column("id", "integer")] },
+const tables: Schema["tables"] = [
+  { schema: "public", name: "orders", kind: "table", estimatedRows: 12_400, columns: [column("id", "integer"), column("status")] },
+  { schema: "public", name: "customers", kind: "table", estimatedRows: 40, columns: [column("id", "integer"), column("email")] },
+  { schema: "public", name: "active_orders", kind: "view", estimatedRows: null, columns: [column("id", "integer", false)] },
+  { schema: "public", name: "events", kind: "table", estimatedRows: 3, columns: [column("id", "integer", false), column("kind")] },
+];
+
+const ordersPage: RowsPage = {
+  columns: [
+    { name: "id", type: "integer" },
+    { name: "status", type: "text" },
   ],
+  rows: [
+    ["1", "new"],
+    ["2", "paid"],
+  ],
+  hasMore: false,
 };
 
-function setup(rowsResponse: () => Response = () => new Response(JSON.stringify({ columns: [{ name: "id", type: "integer" }], rows: [["1"]], hasMore: false }))) {
-  const fetchMock = vi.fn<typeof fetch>(async (input) =>
-    String(input).includes("/explorer/schema") ? new Response(JSON.stringify(schema)) : rowsResponse(),
-  );
+const undoBody = (marker: string) => ({
+  schema: "public",
+  table: "orders",
+  updates: [{ key: { id: "1" }, set: { status: marker } }],
+  inserts: [],
+  deletes: [],
+});
+const changesResponse = (undo: ReturnType<typeof undoBody>) =>
+  new Response(JSON.stringify({ updated: 1, inserted: 0, deleted: 0, undo }));
+
+type Options = {
+  tables?: Schema["tables"];
+  rows?: (url: URL) => Response | RowsPage | Promise<Response>;
+  changes?: (call: number) => Response;
+};
+
+let changeCalls = 0;
+
+function setup({ tables: schemaTables = tables, rows = () => ordersPage, changes }: Options = {}) {
+  changeCalls = 0;
+  const fetchMock = vi.fn<typeof fetch>(async (input) => {
+    const url = String(input);
+    if (url.includes("/explorer/schema")) return new Response(JSON.stringify({ tables: schemaTables }));
+    if (url.includes("/explorer/changes")) {
+      return changes?.(changeCalls++) ?? changesResponse(undoBody("undo-0"));
+    }
+    const result = await rows(new URL(url, "http://x"));
+    return result instanceof Response ? result : new Response(JSON.stringify(result));
+  });
   vi.stubGlobal("fetch", fetchMock);
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <TablesView name="shop" />
     </QueryClientProvider>,
   );
-  const rowRequests = () =>
-    fetchMock.mock.calls.map(([input]) => new URL(String(input), "http://x")).filter((url) => url.pathname.endsWith("/explorer/rows"));
-  return { rowRequests };
+  const requests = (suffix: string) =>
+    fetchMock.mock.calls.filter(([input]) => String(input).split("?")[0].endsWith(suffix));
+  const rowRequests = () => requests("/explorer/rows").map(([input]) => new URL(String(input), "http://x"));
+  const changeBodies = () => requests("/explorer/changes").map(([, init]) => JSON.parse(String(init?.body)));
+  return { rowRequests, changeBodies, schemaRequests: () => requests("/explorer/schema") };
 }
 
 beforeEach(() => {
   nav.reset();
+  clearSaves("shop");
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(400);
 });
@@ -67,27 +113,68 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("selects the first table and requests its rows", async () => {
+const bigPage = (count: number, hasMore: boolean): RowsPage => ({
+  ...ordersPage,
+  rows: Array.from({ length: count }, (_, index) => [String(index), "x"]),
+  hasMore,
+});
+
+async function stageStatusEdit(text = "shipped") {
+  await userEvent.dblClick(await screen.findByText("new"));
+  const input = screen.getByRole("textbox", { name: "Edit status" });
+  await userEvent.clear(input);
+  await userEvent.type(input, `${text}{Enter}`);
+}
+
+it("selects the first table and requests its first page of 50", async () => {
   const { rowRequests } = setup();
   await screen.findByRole("grid");
   const [request] = rowRequests();
   expect(request.searchParams.get("schema")).toBe("public");
   expect(request.searchParams.get("table")).toBe("orders");
-  expect(request.searchParams.get("limit")).toBe("100");
+  expect(request.searchParams.get("limit")).toBe("50");
   expect(request.searchParams.get("offset")).toBe("0");
-  expect(screen.getByText("1 row")).toBeInTheDocument();
+  expect(screen.getByText("1–2")).toBeInTheDocument();
+  expect(screen.queryByRole("tab")).not.toBeInTheDocument();
 });
 
-it("filters the table list by name", async () => {
+it("filters the flat table list by name", async () => {
   setup();
   const list = await screen.findByRole("navigation", { name: "Tables" });
-  expect(within(list).getAllByRole("button")).toHaveLength(3);
+  expect(within(list).getAllByRole("button")).toHaveLength(4);
+  expect(screen.queryByRole("heading", { level: 2 })).not.toBeInTheDocument();
   await userEvent.type(screen.getByRole("searchbox", { name: "Search tables" }), "cust");
   expect(within(list).getAllByRole("button")).toHaveLength(1);
-  expect(within(list).getByText("customers")).toBeInTheDocument();
   await userEvent.clear(screen.getByRole("searchbox", { name: "Search tables" }));
   await userEvent.type(screen.getByRole("searchbox", { name: "Search tables" }), "nothing");
   expect(screen.getByText(/No tables match/)).toBeInTheDocument();
+});
+
+it("hides the schema picker when there is one schema", async () => {
+  setup();
+  await screen.findByRole("grid");
+  expect(screen.queryByRole("combobox", { name: "Schema" })).not.toBeInTheDocument();
+});
+
+it("lists the tables of one schema and switches schema from the picker", async () => {
+  const withAudit = [...tables, { schema: "audit", name: "log", kind: "table" as const, estimatedRows: 5, columns: [column("id", "integer")] }];
+  const { rowRequests } = setup({ tables: withAudit });
+  await screen.findByRole("grid");
+  const picker = screen.getByRole("combobox", { name: "Schema" });
+  expect(picker).toHaveValue("public");
+  const list = screen.getByRole("navigation", { name: "Tables" });
+  expect(within(list).queryByText("log")).not.toBeInTheDocument();
+  await userEvent.selectOptions(picker, "audit");
+  await waitFor(() => expect(rowRequests().at(-1)?.searchParams.get("table")).toBe("log"));
+  expect(rowRequests().at(-1)?.searchParams.get("schema")).toBe("audit");
+  expect(screen.getByRole("combobox", { name: "Schema" })).toHaveValue("audit");
+  expect(within(screen.getByRole("navigation", { name: "Tables" })).queryByText("orders")).not.toBeInTheDocument();
+});
+
+it("starts on the first schema when there is no public schema", async () => {
+  const { rowRequests } = setup({ tables: tables.slice(0, 1).map((table) => ({ ...table, schema: "shop" })) });
+  await screen.findByRole("grid");
+  expect(rowRequests()[0].searchParams.get("schema")).toBe("shop");
 });
 
 it("requests the rows of the table that was chosen", async () => {
@@ -98,81 +185,316 @@ it("requests the rows of the table that was chosen", async () => {
   expect(screen.getByRole("button", { name: /customers/ })).toHaveAttribute("aria-current", "true");
 });
 
-it("adds a filter and requests the rows again", async () => {
+it("adds a filter from the Filters button and requests the rows again", async () => {
   const { rowRequests } = setup();
   await screen.findByRole("grid");
-  await userEvent.click(screen.getByRole("button", { name: "Add filter" }));
+  await userEvent.click(screen.getByRole("button", { name: "Filters" }));
   await userEvent.selectOptions(screen.getByLabelText("Column"), "status");
   await userEvent.selectOptions(screen.getByLabelText("Operator"), "contains");
   await userEvent.type(screen.getByLabelText("Value"), "paid");
   await userEvent.click(screen.getByRole("button", { name: "Apply filter" }));
   await waitFor(() => expect(rowRequests().at(-1)?.searchParams.get("filters")).toBe(JSON.stringify([{ column: "status", op: "contains", value: "paid" }])));
-  expect(screen.getByRole("button", { name: "Remove filter status contains paid" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /^Filters\s*1$/ })).toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Remove filter status contains paid" }));
   await waitFor(() => expect(rowRequests().at(-1)?.searchParams.has("filters")).toBe(false));
 });
 
 it("shows the message when the rows request fails", async () => {
-  setup(() => new Response(JSON.stringify({ message: 'invalid input syntax for type integer: "abc"' }), { status: 400 }));
+  setup({ rows: () => new Response(JSON.stringify({ message: 'invalid input syntax for type integer: "abc"' }), { status: 400 }) });
   expect(await screen.findByText('invalid input syntax for type integer: "abc"')).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Add filter" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Filters" })).toBeInTheDocument();
 });
 
-it("shows the columns of the table in the columns view", async () => {
+it("pages with next and previous, keeping offset in the URL", async () => {
+  const { rowRequests } = setup({ rows: (url) => (url.searchParams.get("offset") === "0" ? bigPage(50, true) : bigPage(5, false)) });
+  await screen.findByRole("grid");
+  expect(await screen.findByText("1–50 of about 12.4k")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Previous page" })).toBeDisabled();
+  await userEvent.click(screen.getByRole("button", { name: "Next page" }));
+  await waitFor(() => expect(rowRequests().at(-1)?.searchParams.get("offset")).toBe("50"));
+  expect(nav.get()).toContain("offset=50");
+  expect(await screen.findByText("51–55")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Next page" })).toBeDisabled();
+  await userEvent.click(screen.getByRole("button", { name: "Previous page" }));
+  await waitFor(() => expect(rowRequests().at(-1)?.searchParams.get("offset")).toBe("0"));
+  expect(nav.get()).not.toContain("offset");
+});
+
+it("keeps the previous page on screen while the next one loads", async () => {
+  let release: (response: Response) => void = () => {};
+  const { rowRequests } = setup({
+    rows: (url) => (url.searchParams.get("offset") === "0" ? bigPage(50, true) : new Promise<Response>((resolve) => (release = resolve))),
+  });
+  await screen.findByText("1–50 of about 12.4k");
+  await userEvent.click(screen.getByRole("button", { name: "Next page" }));
+  await waitFor(() => expect(rowRequests()).toHaveLength(2));
+  expect(screen.getByRole("grid")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Next page" })).toBeDisabled();
+  release(new Response(JSON.stringify(bigPage(3, false))));
+  expect(await screen.findByText("51–53")).toBeInTheDocument();
+});
+
+it("changes the page size and starts again from the first page", async () => {
+  const { rowRequests } = setup({ rows: () => bigPage(50, true) });
+  await screen.findByRole("grid");
+  await userEvent.click(await screen.findByRole("button", { name: "Next page" }));
+  await waitFor(() => expect(rowRequests().at(-1)?.searchParams.get("offset")).toBe("50"));
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "Rows per page" }), "100");
+  await waitFor(() => expect(rowRequests().at(-1)?.searchParams.get("limit")).toBe("100"));
+  expect(rowRequests().at(-1)?.searchParams.get("offset")).toBe("0");
+  expect(nav.get()).toContain("limit=100");
+});
+
+it("shows and hides columns from the Columns popover", async () => {
+  const { rowRequests } = setup();
+  await screen.findByRole("grid");
+  await userEvent.click(screen.getByRole("button", { name: "Columns" }));
+  await userEvent.click(screen.getByRole("checkbox", { name: "status" }));
+  expect(screen.queryByRole("columnheader", { name: /status/ })).not.toBeInTheDocument();
+  expect(screen.getByRole("columnheader", { name: /id/ })).toBeInTheDocument();
+  expect(rowRequests()).toHaveLength(1);
+  expect(nav.get()).not.toContain("status");
+});
+
+it("stages an edit, shows the change count and saves it in one request", async () => {
+  const { rowRequests, changeBodies, schemaRequests } = setup();
+  await stageStatusEdit();
+  expect(await screen.findByText("shipped")).toBeInTheDocument();
+  expect(screen.getByText("1 change")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Next page" })).not.toBeInTheDocument();
+  expect(changeBodies()).toHaveLength(0);
+  const rowsBefore = rowRequests().length;
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(screen.queryByText("1 change")).not.toBeInTheDocument());
+  expect(changeBodies()).toEqual([
+    { schema: "public", table: "orders", updates: [{ key: { id: "1" }, set: { status: "shipped" } }], inserts: [], deletes: [] },
+  ]);
+  expect(rowRequests().length).toBeGreaterThan(rowsBefore);
+  expect(schemaRequests().length).toBe(2);
+  expect(screen.getByRole("button", { name: "Next page" })).toBeInTheDocument();
+});
+
+it("sends the original key when a primary key cell is edited", async () => {
+  const { changeBodies } = setup();
+  await userEvent.dblClick(await screen.findByText("1"));
+  const input = screen.getByRole("textbox", { name: "Edit id" });
+  await userEvent.clear(input);
+  await userEvent.type(input, "10{Enter}");
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(changeBodies()).toHaveLength(1));
+  expect(changeBodies()[0].updates).toEqual([{ key: { id: "1" }, set: { id: "10" } }]);
+});
+
+it("discards staged changes", async () => {
+  const { changeBodies } = setup();
+  await stageStatusEdit();
+  await userEvent.click(screen.getByRole("button", { name: "Discard" }));
+  expect(screen.queryByText("1 change")).not.toBeInTheDocument();
+  expect(screen.getByText("new")).toBeInTheDocument();
+  expect(screen.queryByText("shipped")).not.toBeInTheDocument();
+  expect(changeBodies()).toHaveLength(0);
+});
+
+it("adds a staged record at the top and omits untouched cells from the insert", async () => {
+  const { changeBodies } = setup();
+  await screen.findByRole("grid");
+  await userEvent.click(screen.getByRole("button", { name: "Add record" }));
+  expect(screen.getByText("1 change")).toBeInTheDocument();
+  const defaults = screen.getAllByText("DEFAULT");
+  expect(defaults).toHaveLength(2);
+  await userEvent.dblClick(defaults[1]);
+  await userEvent.type(screen.getByRole("textbox", { name: "Edit status" }), "paid{Enter}");
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(changeBodies()).toHaveLength(1));
+  expect(changeBodies()[0]).toEqual({ schema: "public", table: "orders", updates: [], inserts: [{ status: "paid" }], deletes: [] });
+});
+
+it("stages ticked rows as deleted and deletes them on save", async () => {
+  const { changeBodies } = setup();
+  await screen.findByRole("grid");
+  expect(screen.queryByRole("button", { name: /Delete/ })).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("checkbox", { name: "Select row 1" }));
+  await userEvent.click(screen.getByRole("button", { name: /Delete/ }));
+  expect(screen.getByText("1 change")).toBeInTheDocument();
+  expect(screen.getByText("new")).toBeInTheDocument();
+  expect(screen.getByRole("checkbox", { name: "Select row 1" })).toBeDisabled();
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(changeBodies()).toHaveLength(1));
+  expect(changeBodies()[0].deletes).toEqual([{ key: { id: "1" } }]);
+});
+
+it("ticks every row from the header checkbox", async () => {
   setup();
   await screen.findByRole("grid");
-  await userEvent.click(screen.getByRole("tab", { name: "Columns" }));
-  const table = await screen.findByRole("table");
-  expect(within(table).getByText("status")).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("checkbox", { name: "Select all rows" }));
+  expect(screen.getByRole("checkbox", { name: "Select row 1" })).toBeChecked();
+  expect(screen.getByRole("checkbox", { name: "Select row 2" })).toBeChecked();
+  expect(screen.getByRole("button", { name: /Delete/ })).toHaveTextContent("2");
 });
 
-function scrollToEnd(grid: HTMLElement) {
-  grid.scrollTop = 100_000;
-  fireEvent.scroll(grid);
+it("keeps every staged change and shows the server message when saving fails", async () => {
+  setup({ changes: () => new Response(JSON.stringify({ message: 'duplicate key value violates unique constraint "orders_pkey"' }), { status: 400 }) });
+  await stageStatusEdit();
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  expect(await screen.findByText('duplicate key value violates unique constraint "orders_pkey"')).toBeInTheDocument();
+  expect(screen.getByText("1 change")).toBeInTheDocument();
+  expect(screen.getByText("shipped")).toBeInTheDocument();
+});
+
+it("asks before sorting away from staged changes and keeps them when told to keep editing", async () => {
+  const { rowRequests } = setup();
+  await stageStatusEdit();
+  await userEvent.click(screen.getByRole("button", { name: /status/ }));
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog).toHaveTextContent("Discard unsaved changes?");
+  await userEvent.click(within(dialog).getByRole("button", { name: "Keep editing" }));
+  expect(screen.getByText("1 change")).toBeInTheDocument();
+  expect(rowRequests().every((request) => !request.searchParams.has("sort"))).toBe(true);
+  await userEvent.click(screen.getByRole("button", { name: /status/ }));
+  await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Discard" }));
+  await waitFor(() => expect(rowRequests().at(-1)?.searchParams.get("sort")).toBe("status"));
+  expect(screen.queryByText("1 change")).not.toBeInTheDocument();
+});
+
+it("asks before switching table or refreshing with staged changes", async () => {
+  const { rowRequests } = setup();
+  await stageStatusEdit();
+  await userEvent.click(screen.getByRole("button", { name: /customers/ }));
+  await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Discard" }));
+  await waitFor(() => expect(rowRequests().at(-1)?.searchParams.get("table")).toBe("customers"));
+  expect(screen.queryByText("1 change")).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: /^orders/ }));
+  await waitFor(() => expect(rowRequests().at(-1)?.searchParams.get("table")).toBe("orders"));
+  await userEvent.click(await screen.findByText("new"));
+  await userEvent.dblClick(screen.getByText("new"));
+  await userEvent.type(screen.getByRole("textbox", { name: "Edit status" }), "!{Enter}");
+  const before = rowRequests().length;
+  await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  expect(await screen.findByRole("dialog")).toBeInTheDocument();
+  expect(rowRequests()).toHaveLength(before);
+});
+
+it("refuses to save more than 500 changes", async () => {
+  const { changeBodies } = setup({ rows: () => bigPage(50, false) });
+  await screen.findByRole("grid");
+  await userEvent.click(screen.getByRole("checkbox", { name: "Select all rows" }));
+  await userEvent.click(screen.getByRole("button", { name: /Delete/ }));
+  for (let i = 0; i < 451; i++) await userEvent.click(screen.getByRole("button", { name: "Add record" }));
+  expect(screen.getByText(/save at most 500 at a time/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  expect(changeBodies()).toHaveLength(0);
+}, 30_000);
+
+it("is read-only for a view", async () => {
+  setup();
+  await screen.findByRole("grid");
+  await userEvent.click(screen.getByRole("button", { name: /active_orders/ }));
+  expect(await screen.findByText("Read-only: this is a view")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Add record" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+  await userEvent.dblClick(screen.getByText("1"));
+  expect(screen.queryByRole("textbox", { name: /Edit/ })).not.toBeInTheDocument();
+});
+
+it("is read-only for a table without a primary key", async () => {
+  setup({ rows: () => ({ columns: [{ name: "id", type: "integer" }, { name: "kind", type: "text" }], rows: [["1", "click"]], hasMore: false }) });
+  await screen.findByRole("grid");
+  await userEvent.click(screen.getByRole("button", { name: /events/ }));
+  expect(await screen.findByText("Read-only: this table has no primary key")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Add record" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+});
+
+async function saveEdit() {
+  await stageStatusEdit();
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(screen.queryByText("1 change")).not.toBeInTheDocument());
 }
 
-const rowsOf = (count: number) => Array.from({ length: count }, (_, index) => [String(index)]);
-const page = (count: number, hasMore: boolean) =>
-  new Response(JSON.stringify({ columns: [{ name: "id", type: "integer" }], rows: rowsOf(count), hasMore }));
-
-it("loads the next page at offset 100 when scrolled to the end, and stops when there is no more", async () => {
-  const pages = [page(100, true), page(5, false)];
-  const { rowRequests } = setup(() => pages.shift() ?? page(0, false));
-  const grid = await screen.findByRole("grid");
-  await screen.findByText(/Showing 100 /);
-  scrollToEnd(grid);
-  await waitFor(() => expect(rowRequests()).toHaveLength(2));
-  expect(rowRequests()[1].searchParams.get("offset")).toBe("100");
-  await screen.findByText("All 105 rows");
-  scrollToEnd(grid);
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  expect(rowRequests()).toHaveLength(2);
+it("records a save and shows the Changes button only afterwards", async () => {
+  setup();
+  await screen.findByRole("grid");
+  expect(screen.queryByRole("button", { name: "Changes" })).not.toBeInTheDocument();
+  await saveEdit();
+  await userEvent.click(await screen.findByRole("button", { name: "Changes" }));
+  const list = await screen.findByRole("list", { name: "Saved changes" });
+  expect(within(list).getByText("orders")).toBeInTheDocument();
+  expect(within(list).getByText("1 edited")).toBeInTheDocument();
+  expect(within(list).getByText("just now")).toBeInTheDocument();
+  expect(within(list).getByRole("button", { name: "Undo" })).toBeInTheDocument();
 });
 
-it("does not request another page while one is in flight", async () => {
-  let release: (response: Response) => void = () => {};
-  const pending = new Promise<Response>((resolve) => (release = resolve));
-  let calls = 0;
-  const fetchMock = vi.fn<typeof fetch>(async (input) => {
-    if (String(input).includes("/explorer/schema")) return new Response(JSON.stringify(schema));
-    calls++;
-    return calls === 1 ? page(100, true) : pending;
+it("keeps the history when the table changes", async () => {
+  const { rowRequests } = setup();
+  await screen.findByRole("grid");
+  await saveEdit();
+  await userEvent.click(screen.getByRole("button", { name: /customers/ }));
+  await waitFor(() => expect(rowRequests().at(-1)?.searchParams.get("table")).toBe("customers"));
+  await userEvent.click(await screen.findByRole("button", { name: "Changes" }));
+  expect(within(await screen.findByRole("list", { name: "Saved changes" })).getByText("orders")).toBeInTheDocument();
+});
+
+it("undoes with the stored body, refetches and offers Redo, which posts the body the undo returned", async () => {
+  const { changeBodies, rowRequests, schemaRequests } = setup({
+    changes: (call) => changesResponse(undoBody(`undo-${call}`)),
   });
-  vi.stubGlobal("fetch", fetchMock);
-  render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <TablesView name="shop" />
-    </QueryClientProvider>,
-  );
-  const grid = await screen.findByRole("grid");
-  await screen.findByText(/Showing 100 /);
-  scrollToEnd(grid);
-  await waitFor(() => expect(calls).toBe(2));
-  scrollToEnd(grid);
-  scrollToEnd(grid);
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  expect(calls).toBe(2);
-  release(page(1, false));
-  await screen.findByText("All 101 rows");
-  expect(calls).toBe(2);
+  await screen.findByRole("grid");
+  await saveEdit();
+  await userEvent.click(screen.getByRole("button", { name: "Changes" }));
+  const rowsBefore = rowRequests().length;
+  await userEvent.click(within(await screen.findByRole("list", { name: "Saved changes" })).getByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Redo" })).toBeInTheDocument());
+  expect(changeBodies()[1]).toEqual(undoBody("undo-0"));
+  expect(rowRequests().length).toBeGreaterThan(rowsBefore);
+  expect(schemaRequests()).toHaveLength(3);
+  expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Redo" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Undo" })).toBeInTheDocument());
+  expect(changeBodies()[2]).toEqual(undoBody("undo-1"));
+  expect(screen.queryByRole("button", { name: "Redo" })).not.toBeInTheDocument();
+});
+
+it("shows the server message under the entry when an undo fails and leaves the entry as it was", async () => {
+  const { changeBodies } = setup({
+    changes: (call) =>
+      call === 0
+        ? changesResponse(undoBody("undo-0"))
+        : new Response(JSON.stringify({ message: "A row you changed no longer exists (key id=2). Nothing was saved." }), { status: 400 }),
+  });
+  await screen.findByRole("grid");
+  await saveEdit();
+  await userEvent.click(screen.getByRole("button", { name: "Changes" }));
+  await userEvent.click(within(await screen.findByRole("list", { name: "Saved changes" })).getByRole("button", { name: "Undo" }));
+  const message = await screen.findByText(/no longer exists/);
+  expect(message).toHaveClass("text-destructive");
+  expect(screen.getByRole("button", { name: "Undo" })).toBeEnabled();
+  expect(screen.queryByRole("button", { name: "Redo" })).not.toBeInTheDocument();
+  expect(changeBodies()).toHaveLength(2);
+});
+
+it("asks before undoing while changes are staged", async () => {
+  const { changeBodies } = setup();
+  await screen.findByRole("grid");
+  await saveEdit();
+  await stageStatusEdit("again");
+  await userEvent.click(screen.getByRole("button", { name: "Changes" }));
+  await userEvent.click(within(await screen.findByRole("list", { name: "Saved changes" })).getByRole("button", { name: "Undo" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(changeBodies()).toHaveLength(1);
+  await userEvent.click(within(dialog).getByRole("button", { name: "Discard" }));
+  await waitFor(() => expect(changeBodies()).toHaveLength(2));
+});
+
+it("never writes the history to browser storage", async () => {
+  const local = vi.spyOn(Storage.prototype, "setItem");
+  setup();
+  await screen.findByRole("grid");
+  await saveEdit();
+  await userEvent.click(screen.getByRole("button", { name: "Changes" }));
+  await userEvent.click(within(await screen.findByRole("list", { name: "Saved changes" })).getByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Redo" })).toBeInTheDocument());
+  expect(local).not.toHaveBeenCalled();
+  expect(localStorage.length).toBe(0);
+  expect(sessionStorage.length).toBe(0);
+  expect(nav.get()).not.toContain("undo");
 });

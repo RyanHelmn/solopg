@@ -11,11 +11,11 @@ STATE=/var/lib/solopg/alerts
 KEYS=" ALERT_WEBHOOK SMTP_URL SMTP_USER SMTP_PASSWORD MAIL_FROM MAIL_TO DISK_PERCENT BACKUP_HOURS CERT_DAYS "
 ALERT_WEBHOOK=; SMTP_URL=; SMTP_USER=; SMTP_PASSWORD=; MAIL_FROM=; MAIL_TO=; DISK_PERCENT=85; BACKUP_HOURS=36; CERT_DAYS=14
 take() {
-  local k v
+  local k v line
   while IFS= read -r line || [ -n "$line" ]; do
     [ -n "$line" ] || continue
     k=${line%%=*}; v=${line#*=}
-    [[ "$line" == *=* && "$KEYS" == *" $k "* ]] || { echo "unknown alert setting: nothing changed"; return 1; }
+    [[ "$line" == *=* && "$k" =~ ^[A-Z_]+$ && "$KEYS" == *" $k "* ]] || { echo "unknown alert setting: nothing changed"; return 1; }
     printf -v "$k" '%s' "$v"
   done
 }
@@ -24,9 +24,10 @@ email() { [ -z "$1" ] || [[ "$1" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{
 check_values() {
   [ -z "$ALERT_WEBHOOK" ] || [[ "$ALERT_WEBHOOK" =~ ^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~:/?#@!$\&()*+,\;=%-]*)?$ && ${#ALERT_WEBHOOK} -le 2000 ]] || { echo "the webhook must be an https:// address: nothing changed"; return 1; }
   [ -z "$SMTP_URL" ] || [[ "$SMTP_URL" =~ ^smtps?://[A-Za-z0-9.-]+(:[0-9]{1,5})?$ ]] || { echo "the SMTP server must look like smtps://smtp.example.com:465: nothing changed"; return 1; }
-  [[ "$SMTP_USER" =~ ^[^[:space:][:cntrl:]\"\\]{0,200}$ ]] || { echo "the SMTP user cannot contain spaces, quotes or backslashes: nothing changed"; return 1; }
+  [[ "$SMTP_USER" =~ ^[^[:space:][:cntrl:]:\"\\]{0,200}$ ]] || { echo "the SMTP user cannot contain spaces, colons, quotes or backslashes: nothing changed"; return 1; }
   [[ "$SMTP_PASSWORD" =~ ^[^[:cntrl:]]{0,200}$ ]] || { echo "the SMTP password cannot contain control characters: nothing changed"; return 1; }
   { email "$MAIL_FROM" && email "$MAIL_TO"; } || { echo "the From and To addresses must be email addresses: nothing changed"; return 1; }
+  [ -z "$SMTP_URL" ] || { [ -n "$MAIL_FROM" ] && [ -n "$MAIL_TO" ]; } || { echo "email needs a From and a To address as well as the SMTP server: nothing changed"; return 1; }
   between "$DISK_PERCENT" 50 99 || { echo "the disk threshold must be a whole number from 50 to 99: nothing changed"; return 1; }
   between "$BACKUP_HOURS" 1 720 || { echo "the backup threshold must be a whole number of hours from 1 to 720: nothing changed"; return 1; }
   between "$CERT_DAYS" 1 90 || { echo "the certificate threshold must be a whole number of days from 1 to 90: nothing changed"; return 1; }
@@ -37,6 +38,7 @@ check_disk() {
   local mp=/pg/data pct
   [ -d $mp ] || mp=/
   pct=$(df -P $mp | awk 'NR == 2 { sub("%", "", $5); print $5 }')
+  [[ "$pct" =~ ^[0-9]+$ ]] || { DETAIL="could not read how full the disk holding $mp is (df)"; return 1; }
   DETAIL="the disk holding $mp is $pct% full (alerts at $DISK_PERCENT%)"
   [ "$pct" -lt "$DISK_PERCENT" ]
 }
@@ -50,6 +52,7 @@ check_backup() {
 }
 check_certificate() {
   local f bad='' n=0 dh=${DASHBOARD_HOST:-}
+  [[ ! "$dh" =~ ^[0-9.]+$ ]] || dh=
   for f in /etc/solopg-tls/server.crt ${dh:+"/etc/nginx/conf.d/cert/$dh.crt"}; do
     [ -f "$f" ] || continue
     n=$((n + 1))
@@ -60,17 +63,18 @@ check_certificate() {
 }
 quote() { local v=${1//\\/\\\\}; printf '%s' "${v//\"/\\\"}"; }
 send() {
-  local sent=0 failed=0
+  local sent=0
+  FAILED=0
   if [ -n "$ALERT_WEBHOOK" ]; then
-    if printf '{"text":"%s"}' "$(quote "$1")" | curl -sS -m 15 -f -o /dev/null -K <(printf 'url = "%s"\nproto = "=https"\nheader = "content-type: application/json"\ndata-binary = "@-"\n' "$ALERT_WEBHOOK"); then sent=1; else echo "the webhook did not accept the alert"; failed=1; fi
+    if printf '{"text":"%s"}' "$(quote "$1")" | curl -sS -m 15 -f -o /dev/null -K <(printf 'url = "%s"\nproto = "=https"\nheader = "content-type: application/json"\ndata-binary = "@-"\n' "$ALERT_WEBHOOK"); then sent=1; else echo "the webhook did not accept the alert"; FAILED=1; fi
   fi
   if [ -n "$SMTP_URL" ] && [ -n "$MAIL_FROM" ] && [ -n "$MAIL_TO" ]; then
     if printf 'From: Solopg <%s>\r\nTo: <%s>\r\nSubject: %s\r\nDate: %s\r\n\r\n%s\r\n' "$MAIL_FROM" "$MAIL_TO" "${1:0:120}" "$(date -R)" "$1" | curl -sS -m 30 -f -T - -K <(
-      printf 'url = "%s"\nmail-from = "%s"\nmail-rcpt = "%s"\nssl-reqd\n' "$SMTP_URL" "$MAIL_FROM" "$MAIL_TO"
+      printf 'url = "%s"\nproto = "=smtp,smtps"\nmail-from = "%s"\nmail-rcpt = "%s"\nssl-reqd\n' "$SMTP_URL" "$MAIL_FROM" "$MAIL_TO"
       [ -z "$SMTP_USER" ] || printf 'user = "%s:%s"\n' "$SMTP_USER" "$(quote "$SMTP_PASSWORD")"
-    ); then sent=1; else echo "the email could not be sent"; failed=1; fi
+    ); then sent=1; else echo "the email could not be sent"; FAILED=1; fi
   fi
-  [ $failed = 0 ] && [ $sent = 1 ]
+  [ $sent = 1 ]
 }
 show() {
   local k v c
@@ -89,12 +93,13 @@ case "${1:-}" in
     take || exit 1
     check_values || exit 1
     T=$(mktemp /etc/.solopg-alerts.XXXXXX)
+    trap 'rm -f "$T"' EXIT
     for k in $KEYS; do echo "$k=${!k}"; done > "$T"
     mv "$T" $F
     show ;;
   test)
     [ -n "$ALERT_WEBHOOK" ] || [ -n "$SMTP_URL" ] || { echo "no webhook or email is set: nothing sent"; exit 1; }
-    send "Test alert from Solopg on $(hostname): alerts are working" || { echo "the test alert was not delivered everywhere it should go"; exit 1; }
+    { send "Test alert from Solopg on $(hostname): alerts are working" && [ $FAILED = 0 ]; } || { echo "the test alert was not delivered everywhere it should go"; exit 1; }
     echo "test alert sent" ;;
   check)
     install -d -m 700 /var/lib/solopg $STATE
@@ -106,7 +111,7 @@ case "${1:-}" in
         if send "Recovered on $H: $DETAIL"; then rm -f "$S"; fi
       elif [ ! -f "$S" ]; then
         if send "Problem on $H: $DETAIL"; then echo "$NOW" > "$S"; fi
-      elif [ $((NOW - $(cat "$S"))) -ge 86400 ]; then
+      elif SINCE=$(cat "$S"); [[ "$SINCE" =~ ^[0-9]+$ ]] || SINCE=0; [ $((NOW - SINCE)) -ge 86400 ]; then
         if send "Still a problem on $H: $DETAIL"; then echo "$NOW" > "$S"; fi
       fi
     done ;;

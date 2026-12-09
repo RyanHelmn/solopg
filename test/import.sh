@@ -97,7 +97,8 @@ refuse "import needing an extension only an administrator may add" "not one Solo
 t "that refusal created nothing either" [ "$(q -c "select count(*) from pg_roles where rolname='lacking'")" = 0 ]
 q -d src -c "drop extension onlysrc" -c "drop extension pg_net" -c "create extension file_fdw" -c "create schema monitor" -c "create table monitor.t (id int)"
 refuse "import needing an untrusted extension" "not one Solopg switches on" "$URL" $F import lacking
-q -d template1 -c "create extension file_fdw" -c "create schema monitor"
+q -d src -c "create server fs foreign data wrapper file_fdw"
+q -d template1 -c "create extension file_fdw" -c "create schema monitor" -c "create server fs foreign data wrapper file_fdw"
 $F import tpl <<<"$URL" >/dev/null
 t "an extension every new database already has does not block the import" [ "$(tcp tpl "select count(*) from words")" = 51 ]
 t "the monitor schema was copied" [ -z "$(q -d tpl -c "select to_regclass('monitor.t')")" ]
@@ -138,6 +139,12 @@ t "its stored connection string is gone" [ ! -e $J/early.url ]
 t "it created nothing" [ "$(q -c "select count(*) from pg_roles where rolname='early'")" = 0 ]
 t "clear message" grep -q 'cleared the record' <<<"$($F import-status early --clear)"
 refuse "status after clearing" "no import into early is on record" "" $F import-status early
+(umask 077; echo "$URL" > $J/stale.url)
+: > $J/stale.log
+touch -d '5 minutes ago' $J/stale.url
+t "a start that never ran shows as failed" [ "$($F import-status stale | head -1)" = "state=failed" ]
+$F import-status stale --clear >/dev/null
+t "clearing it removed the stored connection string" [ ! -e $J/stale.url ]
 (umask 077; echo "$URL" > $J/twice.url)
 refuse "a start while another start is handing over" "already starting" "$URL" $F import twice --start
 rm $J/twice.url

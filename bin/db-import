@@ -23,9 +23,13 @@ finish() {
 trap finish EXIT
 if [ $MODE != run ]; then
   exec 9>"$JOBS/$NAME.lock"
-  flock -n 9 || { echo "an import into $NAME is already running: nothing done"; exit 1; }
+  # ordering: --start holds the lock until it exits, so the job waits for it here
+  if [ $MODE = job ]; then flock -w 60 9; else flock -n 9; fi || { echo "an import into $NAME is already running: nothing done"; exit 1; }
 fi
-if [ $MODE = start ] && [ -e "$JOBS/$NAME.url" ]; then echo "an import into $NAME is already starting: nothing done"; exit 1; fi
+if [ $MODE = start ] && [ -e "$JOBS/$NAME.url" ]; then
+  [ -n "$(find "$JOBS/$NAME.url" -mmin +1)" ] || { echo "an import into $NAME is already starting: nothing done"; exit 1; }
+  rm -f "$JOBS/$NAME.url"
+fi
 if [ $MODE = job ]; then
   exec >"$JOBS/$NAME.log" 2>&1
   SRC=$(cat "$JOBS/$NAME.url"); rm -f "$JOBS/$NAME.url"
@@ -97,7 +101,6 @@ if [ $MODE = start ]; then
   : > "$JOBS/$NAME.log"
   JOB=(/usr/local/bin/solopg import "$NAME" --yes --job)
   [ $REFRESH = 0 ] || JOB+=(--refresh)
-  flock -u 9
   systemd-run --quiet --collect --unit="solopg-import-$NAME" --setenv=HOME=/root --setenv=PATH="$PATH" "${JOB[@]}" || { rm -f "$JOBS/$NAME.url"; echo "could not start the import in the background: nothing done"; exit 1; }
   echo "import into $NAME started"
   exit 0
@@ -124,6 +127,9 @@ for x in ${EXTS[@]+"${EXTS[@]}"}; do
     *) P -d "$NAME" -c "create schema if not exists \"$s\" authorization \"$NAME\""; IN="schema \"$s\""; DROP="$DROP|SCHEMA - $s " ;;
   esac
   P -d "$NAME" -c "create extension if not exists \"$e\" $IN" || { echo "extension $e could not be created in $NAME: $NAME is incomplete, fix the cause and re-run with --refresh"; exit 1; }
+done
+for s in $(safe_query "$NAME" "select srvname from pg_foreign_server"); do
+  if [[ "$s" =~ ^[a-z_][a-z0-9_]*$ ]]; then DROP="$DROP|SERVER - $s "; fi
 done
 P -c "alter database \"$NAME\" owner to \"$NAME\""
 

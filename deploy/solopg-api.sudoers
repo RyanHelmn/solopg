@@ -13,6 +13,10 @@ Cmnd_Alias SOLOPG_API = \
     /usr/local/bin/solopg alerts "", \
     /usr/local/bin/solopg alerts set, \
     /usr/local/bin/solopg alerts test, \
+    /usr/local/bin/solopg backup "", \
+    /usr/local/bin/solopg backup s3, \
+    /usr/local/bin/solopg backup now, \
+    /usr/local/bin/solopg backup log, \
     /usr/local/bin/solopg import *, \
     /usr/local/bin/solopg import-status "", \
     /usr/local/bin/solopg import-status *, \

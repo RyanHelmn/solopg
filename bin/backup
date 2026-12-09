@@ -1,0 +1,165 @@
+#!/bin/bash
+set -euo pipefail
+# shellcheck source=/dev/null
+. "$(dirname "$(readlink -f "$0")")/lib"
+usage() { echo "usage: solopg backup [s3|now|log|passphrase]  (s3 asks on a terminal, or reads KEY=value lines from standard input)"; exit 1; }
+[ $# -le 1 ] || usage
+need_root
+F=/etc/solopg-backup.conf
+LOG=/var/lib/solopg/backup.log
+INPUT=" S3_ENDPOINT S3_REGION S3_BUCKET S3_PATH S3_KEY S3_KEY_SECRET RETENTION_DAYS "
+S3_ENDPOINT=; S3_REGION=; S3_BUCKET=; S3_PATH=pgbackrest; S3_KEY=; S3_KEY_SECRET=; RETENTION_DAYS=14; CIPHER_PASS=
+take() {
+  local k v line
+  while IFS= read -r line || [ -n "$line" ]; do
+    [ -n "$line" ] || continue
+    k=${line%%=*}; v=${line#*=}
+    [[ "$line" == *=* && "$k" =~ ^[A-Z0-9_]+$ && "$1" == *" $k "* ]] || { echo "unknown backup setting: nothing changed"; return 1; }
+    printf -v "$k" '%s' "$v"
+  done
+}
+check_values() {
+  [[ "$S3_ENDPOINT" =~ ^[A-Za-z0-9.-]{1,253}$ ]] || { echo "the endpoint must be a host name such as s3.eu-central-1.amazonaws.com, without https://: nothing changed"; return 1; }
+  [[ "$S3_REGION" =~ ^[a-z0-9-]{1,32}$ ]] || { echo "the region must be lowercase letters, digits and hyphens (auto for Cloudflare R2): nothing changed"; return 1; }
+  [[ "$S3_BUCKET" =~ ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ ]] || { echo "the bucket name must be 3 to 63 lowercase letters, digits, dots and hyphens: nothing changed"; return 1; }
+  [[ "$S3_PATH" =~ ^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$ && ${#S3_PATH} -le 200 && ! "/$S3_PATH/" =~ /\.\.?/ ]] || { echo "the folder must be letters, digits, dots, hyphens and underscores, with / between parts: nothing changed"; return 1; }
+  [[ "$S3_KEY" =~ ^[A-Za-z0-9]{1,128}$ ]] || { echo "the access key must be letters and digits: nothing changed"; return 1; }
+  [[ "$S3_KEY_SECRET" =~ ^[A-Za-z0-9/+=_-]{1,128}$ ]] || { echo "the secret key is missing or has characters an S3 secret key cannot have: nothing changed"; return 1; }
+  [[ "$RETENTION_DAYS" =~ ^[0-9]{1,3}$ ]] && [ "$((10#$RETENTION_DAYS))" -ge 1 ] && [ "$((10#$RETENTION_DAYS))" -le 365 ] || { echo "backups must be kept for a whole number of days from 1 to 365: nothing changed"; return 1; }
+  RETENTION_DAYS=$((10#$RETENTION_DAYS))
+}
+if [ -f $F ]; then take "$INPUT CIPHER_PASS " < $F || { echo "$F could not be read: fix or remove it"; exit 1; }; fi
+cd "$PIGSTY_HOME"
+METHOD=$(yml_get pgbackrest_method)
+METHOD=${METHOD:-local}
+job_state() {
+  if systemctl is-active --quiet solopg-backup 2>/dev/null; then echo running
+  elif [ ! -f $LOG ]; then echo none
+  elif [ "$(tail -n 1 $LOG)" = "result=ok" ]; then echo "done"
+  else echo failed; fi
+}
+start_job() {
+  [ "$(job_state)" != running ] || { echo "a backup is already running: nothing started"; return 1; }
+  install -d -m 700 /var/lib/solopg
+  systemd-run --quiet --collect --unit=solopg-backup --setenv=PATH="$PATH" /usr/local/bin/solopg backup --job || { echo "could not start the backup in the background"; return 1; }
+}
+show() {
+  local k line
+  echo "METHOD=$METHOD"
+  for k in S3_ENDPOINT S3_REGION S3_BUCKET S3_PATH S3_KEY RETENTION_DAYS; do echo "$k=${!k}"; done
+  echo "S3_KEY_SECRET=${S3_KEY_SECRET:+set}"
+  while IFS= read -r line; do printf 'schedule\t%s\n' "$line"; done < <({ crontab -u postgres -l 2>/dev/null || true; } | { grep -E '^[^#]*pg-backup' || [ $? -eq 1 ]; })
+  echo "job=$(job_state)"
+  echo "info=$(cd /tmp && sudo -u postgres pgbackrest info --output=json 2>/dev/null | tr -d '\n' || true)"
+}
+list_bucket() (
+  export PGBACKREST_REPO1_TYPE=s3 PGBACKREST_REPO1_S3_URI_STYLE=path PGBACKREST_REPO1_S3_ENDPOINT="$S3_ENDPOINT" PGBACKREST_REPO1_S3_REGION="$S3_REGION" PGBACKREST_REPO1_S3_BUCKET="$S3_BUCKET" PGBACKREST_REPO1_S3_KEY="$S3_KEY" PGBACKREST_REPO1_S3_KEY_SECRET="$S3_KEY_SECRET" PGBACKREST_REPO1_PATH="/$S3_PATH"
+  cd /tmp
+  # ordering: runuser keeps the environment, so the keys never appear in a process's arguments
+  runuser -u postgres -- pgbackrest --no-config --log-level-file=off --log-level-console=error --io-timeout=20 repo-ls
+)
+apply() { ./pgsql.yml -l "$CLUSTER" -t pg_backup,pg_crontab && (cd /tmp && sudo -u postgres pgbackrest --stanza="$CLUSTER" check); }
+case "${1:-}" in
+  "") show ;;
+  log)
+    [ -f $LOG ] || { echo "no backup has been started from Solopg yet"; exit 0; }
+    tail -n 200 $LOG | grep -v '^result=' || [ $? -eq 1 ] ;;
+  passphrase)
+    [ -n "$CIPHER_PASS" ] || { echo "there is no passphrase: Solopg has not moved the backups to S3"; exit 1; }
+    echo "$CIPHER_PASS" ;;
+  now)
+    start_job || exit 1
+    echo "full backup started" ;;
+  --job)
+    exec > $LOG 2>&1
+    if (cd /tmp && sudo -u postgres /pg/bin/pg-backup full); then echo "result=ok"; else echo "result=failed"; exit 1; fi ;;
+  s3)
+    case "$METHOD" in
+      local) if grep -qE '^ *pgbackrest_repo:' pigsty.yml; then echo "pigsty.yml already defines pgbackrest_repo, which Solopg did not write: nothing changed"; exit 1; fi ;;
+      solopg) ;;
+      *) echo "backups already go to the repository '$METHOD', set up outside Solopg: nothing changed"; exit 1 ;;
+    esac
+    pigsty_one_pg_hba_list
+    WAS="$METHOD $S3_ENDPOINT $S3_BUCKET $S3_PATH"
+    if [ -t 0 ]; then
+      ask() { local v; read -rp "$2 [${!1}]: " v; [ -z "$v" ] || printf -v "$1" '%s' "$v"; }
+      ask S3_ENDPOINT "Endpoint host name (Cloudflare R2: <account id>.r2.cloudflarestorage.com)"
+      ask S3_REGION "Region (auto for Cloudflare R2)"
+      ask S3_BUCKET "Bucket"
+      ask S3_PATH "Folder in the bucket"
+      ask S3_KEY "Access key"
+      read -rsp "Secret key${S3_KEY_SECRET:+ (blank keeps the stored one)}: " v; echo
+      [ -z "$v" ] || S3_KEY_SECRET=$v
+      ask RETENTION_DAYS "Days to keep backups"
+    else
+      take "$INPUT" || exit 1
+    fi
+    check_values || exit 1
+    if ! LS=$(list_bucket 2>&1); then
+      echo "could not list the bucket with those details: nothing changed"
+      head -n 1 <<<"$LS" | sed -E 's/^.*ERROR: //' | cut -c1-300
+      exit 1
+    fi
+    MOVED=0
+    if [ "$WAS" != "solopg $S3_ENDPOINT $S3_BUCKET $S3_PATH" ]; then
+      [ -z "$LS" ] || { echo "the folder $S3_PATH in that bucket already holds files: choose an empty folder. Nothing changed"; exit 1; }
+      MOVED=1
+    fi
+    NEW=0
+    if [ -z "$CIPHER_PASS" ]; then CIPHER_PASS=$(openssl rand -hex 32); NEW=1; fi
+    T=$(mktemp /etc/.solopg-backup.XXXXXX); BLOCK=$(mktemp); Y=$(mktemp)
+    trap 'rm -f "$T" "$BLOCK" "$Y"' EXIT
+    for k in $INPUT CIPHER_PASS; do echo "$k=${!k}"; done > "$T"
+    cat > "$BLOCK" <<EOF
+pgbackrest_repo:
+  solopg:
+    type: s3
+    s3_endpoint: '$S3_ENDPOINT'
+    s3_region: '$S3_REGION'
+    s3_bucket: '$S3_BUCKET'
+    s3_key: '$S3_KEY'
+    s3_key_secret: '$S3_KEY_SECRET'
+    s3_uri_style: path
+    path: '/$S3_PATH'
+    block: y
+    bundle: y
+    bundle_limit: 20MiB
+    bundle_size: 128MiB
+    cipher_type: aes-256-cbc
+    cipher_pass: '$CIPHER_PASS'
+    retention_full_type: time
+    retention_full: $RETENTION_DAYS
+EOF
+    cp -p pigsty.yml pigsty.yml.solopg.bak
+    awk -v f="$BLOCK" '
+      skip != "" { i = $0; sub(/[^ ].*/, "", i); if ($0 ~ /[^ ]/ && length(i) > length(skip) - 1) next; skip = "" }
+      /^ *pgbackrest_repo:/ { skip = $0; sub(/[^ ].*/, "x", skip); next }
+      /^ *pg_hba_rules: *(\[ *\])? *(#.*)?$/ { i = $0; sub(/[^ ].*/, "", i); while ((getline l < f) > 0) print i l }
+      { print }
+    ' pigsty.yml > "$Y"
+    cat "$Y" > pigsty.yml
+    yml_set pgbackrest_method solopg
+    SUN="'00 01 * * 0 /pg/bin/pg-backup full'"; INCR="'00 01 * * 1-6 /pg/bin/pg-backup incr'"
+    if grep -q "^ *- '00 01 \* \* 0 /pg/bin/pg-backup full'" pigsty.yml; then :
+    elif grep -q "^ *- '00 01 \* \* \* /pg/bin/pg-backup full'" pigsty.yml; then
+      sed -E -i "s|^( *)- '00 01 \* \* \* /pg/bin/pg-backup full'.*|\1- $SUN\n\1- $INCR|" pigsty.yml
+    elif grep -qE '^ *- .*pg-backup' pigsty.yml; then
+      echo "the backup schedule in pigsty.yml is not Pigsty's daily default: left as it is"
+    else
+      grep -qE '^ *pg_crontab:' pigsty.yml || yml_set pg_crontab '[]'
+      hba_add pg_crontab "${INCR//\//\\/}"; hba_add pg_crontab "${SUN//\//\\/}"
+      grep -q "^ *- '00 01 \* \* 0 /pg/bin/pg-backup full'" pigsty.yml || { cp -p pigsty.yml.solopg.bak pigsty.yml; echo "could not add the backup schedule to pg_crontab in pigsty.yml: nothing changed"; exit 1; }
+    fi
+    pigsty_apply "backups to S3" apply
+    mv "$T" $F
+    echo "backups now go to the bucket $S3_BUCKET, folder $S3_PATH, at $S3_ENDPOINT: encrypted, kept for $RETENTION_DAYS days"
+    if [ $NEW = 1 ]; then
+      echo "passphrase=$CIPHER_PASS"
+      echo "store that passphrase somewhere that is not this server: the backups in the bucket cannot be restored without it. 'solopg backup passphrase' shows it again (root only)"
+    fi
+    if [ $MOVED = 1 ]; then
+      if [ "${WAS%% *}" = local ]; then echo "the backups already in /pg/backup stay on this server's disk; they are no longer added to or cleaned up, so remove them once the bucket holds enough history"; fi
+      if start_job; then echo "a first full backup to the bucket has started: 'solopg backup' shows how it went"; else echo "run 'solopg backup now' to take the first full backup"; fi
+    fi ;;
+  *) usage ;;
+esac

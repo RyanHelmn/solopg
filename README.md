@@ -109,6 +109,7 @@ You can change the dashboard's port in Settings. The two services restart on the
 | `solopg setup-code` | Show the code the sign-up page asks for |
 | `solopg import <name>` | Copy a database from Neon, Supabase or any PostgreSQL server; it asks for the connection string (`--refresh`, `--yes`) |
 | `solopg alerts` | Show the alert settings and what the checks say now (`set`, `test`, `check`) |
+| `solopg backup` | Show where backups go and how the last ones went; `backup s3` moves them to S3-compatible storage, encrypted, `backup now` takes a full backup, `backup passphrase` shows the passphrase |
 | `solopg update` | Install the latest Solopg from GitHub. Your databases, settings and account are kept |
 
 ## How it is built

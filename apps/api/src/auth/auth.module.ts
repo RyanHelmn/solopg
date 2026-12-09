@@ -12,6 +12,6 @@ import { SessionGuard } from "./session.guard.js";
     { provide: APP_GUARD, useClass: OriginGuard },
     { provide: APP_GUARD, useClass: SessionGuard },
   ],
-  exports: [AuthService],
+  exports: [AuthService, ENV],
 })
 export class AuthModule {}

@@ -196,6 +196,7 @@ export class ExplorerService {
     try {
       await session.query("set statement_timeout = 30000");
       await session.query("set client_connection_check_interval = 1000");
+      if (readOnly) await session.query("set synchronize_seqscans = off");
       await session.query(readOnly ? "begin read only" : "begin");
       const result = await work(session);
       await session.query("commit");

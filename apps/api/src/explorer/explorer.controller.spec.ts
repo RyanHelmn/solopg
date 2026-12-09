@@ -108,6 +108,7 @@ describe("explorer routes", () => {
         .mockResolvedValueOnce([result({})])
         .mockResolvedValueOnce([result({})])
         .mockResolvedValueOnce([result({})])
+        .mockResolvedValueOnce([result({})])
         .mockResolvedValueOnce([
           result({
             rows: [
@@ -140,9 +141,10 @@ describe("explorer routes", () => {
           },
         ],
       });
-      expect(sqlOf(t).slice(0, 4)).toEqual([
+      expect(sqlOf(t).slice(0, 5)).toEqual([
         "set statement_timeout = 30000",
         "set client_connection_check_interval = 1000",
+        "set synchronize_seqscans = off",
         "begin read only",
         expect.stringContaining("pg_catalog.pg_class"),
       ]);
@@ -153,6 +155,7 @@ describe("explorer routes", () => {
   describe("GET schema errors", () => {
     it("answers a PostgreSQL error from the catalog query with a 400, not a 500", async () => {
       t.pgSession.query
+        .mockResolvedValueOnce([result({})])
         .mockResolvedValueOnce([result({})])
         .mockResolvedValueOnce([result({})])
         .mockResolvedValueOnce([result({})])
@@ -167,6 +170,7 @@ describe("explorer routes", () => {
 
     function catalogHas(columns: string[], keys?: string[]) {
       t.pgSession.query
+        .mockResolvedValueOnce([result({})])
         .mockResolvedValueOnce([result({})])
         .mockResolvedValueOnce([result({})])
         .mockResolvedValueOnce([result({})])

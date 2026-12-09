@@ -113,6 +113,9 @@ for u in solopg-api solopg-web; do
   t "$u unit missing" cmp /etc/systemd/system/$u.service /src/deploy/$u.service
   t "$u not enabled" grep -q "systemctl enable .*$u" $CALLS
 done
+t "alerts service missing" cmp /etc/systemd/system/solopg-alerts.service /src/deploy/solopg-alerts.service
+t "alerts timer missing" cmp /etc/systemd/system/solopg-alerts.timer /src/deploy/solopg-alerts.timer
+t "alerts timer not started" grep -q "systemctl enable --now solopg-alerts.timer" $CALLS
 t "pnpm migrate did not see DATABASE_URL" [ -e /root/migrate_env_ok ]
 t "web cache dir" [ "$(stat -c %U /opt/solopg-api/apps/web/.next/cache)" = solopg ]
 t "app dir writable by solopg" [ "$(stat -c %U /opt/solopg-api)" = root ]

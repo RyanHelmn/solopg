@@ -16,7 +16,7 @@ export function NavLinks() {
   return (
     <nav aria-label="Main" className="flex gap-1 md:flex-col">
       {links.map(({ href, label, icon: Icon }) => {
-        const active = pathname === href || (href === "/" && pathname.startsWith("/databases/"));
+        const active = pathname === href || pathname.startsWith(href === "/" ? "/databases/" : `${href}/`);
         return (
           <Link
             key={href}

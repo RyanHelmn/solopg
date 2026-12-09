@@ -87,9 +87,10 @@ install -m 0440 -o root -g root "$T" /etc/sudoers.d/.solopg-api.new
 rm -f "$T"
 mv /etc/sudoers.d/.solopg-api.new /etc/sudoers.d/solopg-api
 
-install -m 0644 "$SRC/deploy/solopg-api.service" "$SRC/deploy/solopg-web.service" /etc/systemd/system/
+install -m 0644 "$SRC/deploy/solopg-api.service" "$SRC/deploy/solopg-web.service" "$SRC/deploy/solopg-alerts.service" "$SRC/deploy/solopg-alerts.timer" /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable solopg-api solopg-web
+systemctl enable --now solopg-alerts.timer
 systemctl restart solopg-api solopg-web
 ok=
 for _ in $(seq 30); do

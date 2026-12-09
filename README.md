@@ -108,6 +108,7 @@ You can change the dashboard's port in Settings. The two services restart on the
 | `solopg setup-dashboard` | Serve the dashboard at `https://<DASHBOARD_HOST>` through Pigsty's Nginx, or by SSH tunnel only when it is blank |
 | `solopg setup-code` | Show the code the sign-up page asks for |
 | `solopg import <name>` | Copy a database from Neon, Supabase or any PostgreSQL server; it asks for the connection string (`--refresh`, `--yes`) |
+| `solopg alerts` | Show the alert settings and what the checks say now (`set`, `test`, `check`) |
 | `solopg update` | Install the latest Solopg from GitHub. Your databases, settings and account are kept |
 
 ## How it is built

@@ -1,0 +1,6 @@
+[Unit]
+Description=Solopg alert checks
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/solopg alerts check

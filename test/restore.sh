@@ -23,7 +23,7 @@ stub /usr/pgsql/bin/pg_ctl <<'S'
 [ ! -e /tmp/pg_down ] || exit 3
 S
 stub /usr/pgsql/bin/pg_controldata <<'S'
-if [ -e /tmp/promoted ]; then echo "Database cluster state:               in production"; else echo "Database cluster state:               in archive recovery"; fi
+if [ -e /tmp/promoted ]; then echo "Database cluster state:               $(cat /tmp/promoted)"; else echo "Database cluster state:               in archive recovery"; fi
 S
 stub /usr/local/bin/sleep <<'S'
 :
@@ -125,7 +125,11 @@ out=$($F restore --time "$OK" --yes || true)
 t "an interrupted restore says so" grep -q "the restore was interrupted" <<<"$out"
 t "and offers the old data while the copy is not promoted" grep -q "To put it back" <<<"$out"
 t "nothing more is run after the interrupt" [ "$(wc -l < .calls)" = 1 ]
-fresh; touch /tmp/promoted
+fresh; echo "shut down in recovery" > /tmp/promoted
+t "a copy stopped while still replaying is not taken as promoted" grep -q "To put it back" <<<"$($F restore --time "$OK" --yes || true)"
+fresh; echo "shut down" > /tmp/promoted
+n "the old data is offered for a promoted copy that has shut down" grep -q "To put it back" <<<"$($F restore --time "$OK" --yes || true)"
+fresh; echo "in production" > /tmp/promoted
 out=$($F restore --time "$OK" --yes || true)
 n "the old data is offered once the copy has been promoted" grep -q "To put it back" <<<"$out"
 t "it says the data is already restored" grep -q "is already back to $OK UTC" <<<"$out"

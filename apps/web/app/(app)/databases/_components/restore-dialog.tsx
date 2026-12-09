@@ -35,7 +35,7 @@ export function RestoreDialog({ name, onClose }: { name: string; onClose: () => 
             )
           )}
         </div>
-        {data?.log && (
+        {data?.log && (data.state === "running" || data.state === "failed" || copy) && (
           <pre tabIndex={0} aria-label="Restore log" className="max-h-64 overflow-auto rounded-md border bg-muted p-3 font-mono text-xs whitespace-pre-wrap">
             {data.log}
           </pre>

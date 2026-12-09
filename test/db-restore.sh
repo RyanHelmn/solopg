@@ -47,7 +47,7 @@ t() { local d=$1; shift; "$@" || { echo "FAIL: $d"; exit 1; }; }
 n() { local d=$1; shift; if "$@" >/dev/null 2>&1; then echo "FAIL: $d"; exit 1; fi; }
 refuse() { local d=$1 m=$2 o; shift 2; if o=$("$@" 2>&1 </dev/null); then echo "FAIL: $d: exited 0"; exit 1; fi; grep -q -- "$m" <<<"$o" || { echo "FAIL: $d: wrong message: $o"; exit 1; }; [ ! -e /tmp/restores ] || { echo "FAIL: $d: the backup was read"; exit 1; }; }
 at() { date -u -d "@$1" '+%Y-%m-%d %H:%M:%S'; }
-clean() { t "the temporary copy is gone" [ ! -e $SIDE ]; t "the temporary server is stopped" [ ! -e /var/run/postgresql/.s.PGSQL.5499 ]; }
+clean() { t "the temporary copy is gone" [ ! -e $SIDE ]; t "the temporary server is stopped" [ -z "$(pgrep -f -- "-D /pg/solopg-restore/data" || true)" ]; }
 wait_for() { for _ in $(seq 60); do [ "$($F restore "$1" --status | head -1)" = "state=running" ] || return 0; sleep 1; done; return 1; }
 NOW=$(date +%s)
 printf '[{"name":"pg-meta","backup":[{"error":false,"timestamp":{"start":%s,"stop":%s}}]}]\n' $((NOW - 7300)) $((NOW - 7200)) > /tmp/info
@@ -122,6 +122,13 @@ t "a restore after a killed one" $F restore app --time "$OK"
 t "the stale folder was replaced and removed" [ ! -e $SIDE ]
 $F drop app_restored --yes >/dev/null
 
+printf '#!/bin/bash\nexit 1\n' > /root/pigsty/pgsql-pitr.yml; chmod +x /root/pigsty/pgsql-pitr.yml
+rm -f /tmp/restores
+flock /var/lib/solopg/restore-db/lock sleep 2 &
+sleep 0.5
+refuse "the whole-server restore while one database is being restored" "one database is being restored" $F restore --all --time "$OK" --yes
+wait
+
 echo "--- 4 in the background"
 out=$($F restore-db app --time "$OK" --start)
 t "start message" grep -q 'restore of app started' <<<"$out"
@@ -136,10 +143,15 @@ clean
 rm -f /tmp/restores
 flock $J/lock sleep 3 &
 sleep 0.5
-refuse "a restore while another runs" "another database is being restored" $F restore-db evil --time "$OK" --start
+refuse "a restore while another runs" "of another database is running" $F restore-db evil --time "$OK" --start
 wait
 flock $J/app.lock sleep 2 &
 sleep 0.5
+$F restore-db app --time "$OK" --job >/dev/null 2>&1 &
+sleep 1
+t "a second job does not empty the log while the first holds the lock" grep -q 'restore finished' $J/app.log
+n "a job without a time" $F restore-db app --job
+t "nor does a job without a time" grep -q 'restore finished' $J/app.log
 t "state is running while the lock is held" [ "$($F restore app --status | head -1)" = "state=running" ]
 wait
 $F restore-db evil --time "$OK" --start >/dev/null

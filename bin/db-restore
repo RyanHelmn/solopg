@@ -38,7 +38,6 @@ if [ $MODE = status ]; then
   exit 0
 fi
 install -d -m 700 /var/lib/solopg "$JOBS"
-if [ $MODE = job ]; then exec >"$LOG" 2>&1; fi
 OURS=0; MADE=0
 clean_side() {
   (sudo -u postgres "$B"/pg_ctl -D $SIDE stop -m immediate) >/dev/null 2>&1 || true
@@ -62,14 +61,20 @@ AT=$(date -u -d "$T" +%s 2>/dev/null) || { echo "$T is not a real date and time:
 registered "$DB"
 exec 7>"$JOBS/$DB.lock" 8>"$JOBS/lock"
 # ordering: --start holds both locks until it exits, so the job waits for them here
-if [ $MODE = job ]; then flock -w 60 7 && flock -w 60 8; else flock -n 7 && flock -n 8; fi || { echo "another database is being restored: nothing done, try again when it has finished"; exit 1; }
+if [ $MODE = job ]; then flock -w 60 7 && flock -w 60 8; else flock -n 7 && flock -n 8; fi || { echo "a restore of $DB or of another database is running: nothing done, try again when it has finished"; exit 1; }
+# ordering: the log is only taken over once the locks are held, so a second job cannot empty the log of one that is running
+if [ $MODE = job ]; then exec >"$LOG" 2>&1; fi
 FROM=$(oldest_backup)
 [ "$FROM" != 0 ] || { echo "no successful backup was found (pgbackrest info): there is nothing to restore from. Nothing done"; exit 1; }
 utc() { date -u -d "@$1" '+%Y-%m-%d %H:%M:%S'; }
 [ "$AT" -gt "$FROM" ] || { echo "$T is before the oldest backup finished: the earliest time you can restore to is just after $(utc "$FROM") UTC. Nothing done"; exit 1; }
 [ "$AT" -le "$(date +%s)" ] || { echo "$T UTC is in the future (it is now $(utc "$(date +%s)") UTC): nothing done"; exit 1; }
-HAVE=$(P -c "select 1 from pg_database where datname='$NEW' union all select 1 from pg_roles where rolname='$NEW' limit 1")
-[ -z "$HAVE" ] || { echo "$NEW already exists, from an earlier restore or made by hand: delete it first ('solopg drop $NEW'). Nothing done"; exit 1; }
+absent() {
+  local have
+  have=$(P -c "select 1 from pg_database where datname='$NEW' union all select 1 from pg_roles where rolname='$NEW' limit 1")
+  [ -z "$have" ] || { echo "$NEW already exists, from an earlier restore or made by hand: delete it first ('solopg drop $NEW'). Nothing done"; exit 1; }
+}
+absent
 SIZE=$(P -c "select pg_database_size('$DB') / 1024")
 # shortcut: the room needed is guessed from the size of the database today, twice over (side copy and new database) plus 1 GB for the system databases and replayed changes; upgrade to the size in the backup if databases shrink a lot between backups
 NEED=$((SIZE * 2 + 1048576))
@@ -90,16 +95,15 @@ echo "restoring $DB as it was at $T UTC into a new database, $NEW. $DB itself an
 if ! (P -c "select txid_current()" && sudo -u postgres pgbackrest --stanza="$CLUSTER" check) >/dev/null 2>&1; then
   echo "could not archive the latest changes: carrying on, but a time in the last few minutes may not be reachable"
 fi
-PORT=
-for p in $(seq 5499 5519); do [ -e "/var/run/postgresql/.s.PGSQL.$p" ] || { PORT=$p; break; }; done
-[ -n "$PORT" ] || { echo "no spare port from 5499 to 5519 for the temporary copy: nothing done"; exit 1; }
-install -d -o postgres -g postgres -m 700 $WORK $SIDE $WORK/spool
+PORT=5499
+# ordering: made by postgres itself, because /pg is its folder and root following a link planted there would hand over another folder
+(sudo -u postgres mkdir -m 700 $WORK $SIDE $WORK/spool) || { echo "could not make the temporary folder $WORK: nothing done"; exit 1; }
 echo "copying the backup of $DB to a temporary folder"
 # ordering: --archive-mode=off and never promoting keep this copy from writing into the live server's backup archive; its own spool and lock folders because a restore empties the spool and the copy's WAL fetcher holds the archive lock, either of which stalls the live server's archive pushes
 sudo -u postgres pgbackrest --stanza="$CLUSTER" --pg1-path=$SIDE --spool-path=$WORK/spool --lock-path=$WORK/lock --type=time --target="$T+00" --target-action=pause --archive-mode=off --db-include="$DB" --log-level-console=error restore 7>&- 8>&- || { echo "the backups could not give back $DB: if it was made after the last backup before $T UTC, pick a later time. Nothing changed"; exit 1; }
 echo "replaying changes up to $T UTC"
-sudo -u postgres "$B"/pg_ctl -W -D $SIDE -o "-c port=$PORT -c listen_addresses='' -c shared_buffers=128MB -c archive_mode=off -c logging_collector=on -c log_destination=stderr -c log_directory=$SIDE -c log_filename=side.log" start >/dev/null 2>&1 7>&- 8>&- || { echo "the temporary copy did not start. Nothing changed"; exit 1; }
-S() { sudo -u postgres "$B"/psql -v ON_ERROR_STOP=1 -XAtq -p "$PORT" -d "$1" -c "set search_path = pg_catalog, pg_temp" -c "$2"; }
+sudo -u postgres "$B"/pg_ctl -W -D $SIDE -o "-c port=$PORT -c unix_socket_directories=$WORK -c listen_addresses='' -c shared_buffers=128MB -c archive_mode=off -c logging_collector=on -c log_destination=stderr -c log_directory=$SIDE -c log_filename=side.log" start >/dev/null 2>&1 7>&- 8>&- || { echo "the temporary copy did not start. Nothing changed"; exit 1; }
+S() { sudo -u postgres "$B"/psql -v ON_ERROR_STOP=1 -XAtq -h $WORK -p "$PORT" -d "$1" -c "set search_path = pg_catalog, pg_temp" -c "$2"; }
 MISS=0
 until [ "$(S postgres "select pg_get_wal_replay_pause_state()" 2>/dev/null)" = paused ]; do
   if (sudo -u postgres "$B"/pg_ctl -D $SIDE status) >/dev/null 2>&1; then MISS=0; else MISS=$((MISS + 1)); fi
@@ -114,6 +118,8 @@ EXTS=$(S "$DB" "select extname from pg_extension where extname <> 'plpgsql'" 2>/
 SKIP="'pg_catalog','information_schema','monitor'"
 ROWS="select coalesce(sum((xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %I.%I', schemaname, tablename), false, true, '')))[1]::text::bigint),0) from pg_tables where schemaname not in ($SKIP)"
 
+# ordering: checked again right before MADE is set, because the exit trap drops $NEW and minutes have passed since the first check
+absent
 MADE=1
 make_role "$NEW" "$DB"
 P -c "create database \"$NEW\""
@@ -121,7 +127,7 @@ lock_db "$NEW"
 for e in $EXTS; do valid_ext "$e"; P -d "$NEW" -c "create extension if not exists \"$e\"" 2>/dev/null || { echo "extension $e, which $DB used at $T UTC, could not be created: install it on this server and try again"; exit 1; }; done
 P -c "alter database \"$NEW\" owner to \"$NEW\""
 echo "loading it into $NEW"
-copy_db "$DB" "$NEW" -p "$PORT" || { echo "the copy into $NEW failed, so $NEW was removed again"; exit 1; }
+copy_db "$DB" "$NEW" -h $WORK -p "$PORT" || { echo "the copy into $NEW failed, so $NEW was removed again"; exit 1; }
 SR=$(S "$DB" "$ROWS"); NR=$(safe_query "$NEW" "$ROWS")
 echo "rows: $DB at $T UTC=$SR $NEW=$NR"
 [ "$SR" = "$NR" ] || { echo "the row counts differ, so $NEW was removed again"; exit 1; }

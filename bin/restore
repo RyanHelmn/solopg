@@ -22,6 +22,7 @@ cd "$PIGSTY_HOME"
 [ -x ./pgsql-pitr.yml ] || { echo "pgsql-pitr.yml not found in $PIGSTY_HOME: this Pigsty is too old to restore with Solopg. Nothing done"; exit 1; }
 pigsty_lock
 if systemctl is-active --quiet solopg-backup 2>/dev/null; then echo "a backup is running: nothing done, try again when it has finished"; exit 1; fi
+if [ -e /var/lib/solopg/restore-db/lock ] && ! flock -n /var/lib/solopg/restore-db/lock true; then echo "one database is being restored (solopg restore <database>): nothing done, try again when it has finished"; exit 1; fi
 FROM=$(oldest_backup)
 [ "$FROM" != 0 ] || { echo "no successful backup was found (pgbackrest info): there is nothing to restore from. Nothing done"; exit 1; }
 utc() { date -u -d "@$1" '+%Y-%m-%d %H:%M:%S'; }

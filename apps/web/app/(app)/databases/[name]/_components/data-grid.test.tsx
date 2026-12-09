@@ -23,6 +23,7 @@ const rows: Cell[][] = [
 
 function editing(overrides: Partial<GridEdit> = {}): GridEdit {
   return {
+    locked: false,
     meta: rows.map((_, index) => ({ id: `r${index}`, kind: "existing", dirty: [false, false, false] })),
     nullable: [false, true, true],
     ticked: [],
@@ -419,4 +420,18 @@ it("offers a native picker only for date and timestamp columns and keeps the tex
   await userEvent.dblClick(screen.getByText("10:00:00"));
   expect(screen.getByRole("textbox", { name: "Edit t" })).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Pick a date" })).not.toBeInTheDocument();
+});
+
+it("keeps the checkbox column but refuses editing and ticking while locked", async () => {
+  const edit = editing({ locked: true });
+  render(<DataGrid columns={columns} rows={rows} edit={edit} ariaLabel="Rows" />);
+  expect(screen.getByRole("grid")).toHaveAttribute("aria-colcount", "4");
+  expect(screen.getByRole("checkbox", { name: "Select all rows" })).toBeDisabled();
+  expect(screen.getByRole("checkbox", { name: "Select row 1" })).toBeDisabled();
+  await userEvent.dblClick(await screen.findByText("Ada"));
+  expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  screen.getByRole("grid", { name: "Rows" }).focus();
+  await userEvent.keyboard("{ArrowDown}{ArrowRight}{Enter}x");
+  expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  expect(edit.onCommit).not.toHaveBeenCalled();
 });

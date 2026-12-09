@@ -39,7 +39,7 @@ export function GridRow({ widths, columns, row, index, start, width, cursor, edi
         >
           <Checkbox
             aria-label={`Select row ${index + 1}`}
-            disabled={meta.kind === "deleted"}
+            disabled={edit.locked || meta.kind === "deleted"}
             checked={edit.ticked.includes(meta.id)}
             onCheckedChange={(checked) => edit.onTick(meta.id, checked === true)}
           />
@@ -57,7 +57,7 @@ export function GridRow({ widths, columns, row, index, start, width, cursor, edi
           kind={meta?.kind ?? "existing"}
           dirty={meta?.dirty[col] ?? false}
           nullable={edit?.nullable[col] ?? false}
-          editable={edit !== null && meta?.kind !== "deleted"}
+          editable={edit !== null && !edit.locked && meta?.kind !== "deleted"}
           onSelect={() => onSelect(index, col)}
           onEdit={() => onEdit(index, col)}
           onFinish={onFinish}

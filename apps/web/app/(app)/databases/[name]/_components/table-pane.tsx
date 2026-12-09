@@ -40,8 +40,9 @@ export function TablePane({ name, table, params, query, staged, hidden, guard, o
   const grid = useMemo(() => (page ? gridData(page, table, staged.staged, hidden) : null), [page, table, staged.staged, hidden]);
   const locked = query.isPlaceholderData || staged.saving;
   const edit =
-    reason === null && grid && !locked
+    reason === null && grid
       ? {
+          locked,
           meta: grid.meta,
           nullable: grid.nullable,
           ticked: staged.ticked,

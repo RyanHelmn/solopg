@@ -546,7 +546,7 @@ it("cannot edit or tick rows on a placeholder page while the next page loads", a
   await screen.findByText("1–50 of about 12.4k");
   await userEvent.click(screen.getByRole("button", { name: "Next page" }));
   await waitFor(() => expect(rowRequests()).toHaveLength(2));
-  expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+  expect(screen.getAllByRole("checkbox").every((box) => box.hasAttribute("disabled"))).toBe(true);
   expect(screen.getByRole("button", { name: "Add record" })).toBeDisabled();
   await userEvent.dblClick(screen.getAllByText("x")[0]);
   expect(screen.queryByRole("textbox", { name: /Edit/ })).not.toBeInTheDocument();
@@ -563,11 +563,12 @@ it("cannot edit while a save is in flight", async () => {
   await screen.findByRole("button", { name: "Saving…" });
   await userEvent.dblClick(screen.getByText("paid"));
   expect(screen.queryByRole("textbox", { name: /Edit/ })).not.toBeInTheDocument();
-  expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+  expect(screen.getByRole("checkbox", { name: "Select all rows" })).toBeDisabled();
+  expect(screen.getByRole("checkbox", { name: "Select row 2" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Add record" })).toBeDisabled();
   release(changesResponse(undoBody("undo-0")));
   await waitFor(() => expect(screen.queryByText("1 change")).not.toBeInTheDocument());
-  expect(screen.getAllByRole("checkbox").length).toBeGreaterThan(0);
+  expect(screen.getByRole("checkbox", { name: "Select row 2" })).toBeEnabled();
 });
 
 it("does not carry ticked rows over to the next page", async () => {

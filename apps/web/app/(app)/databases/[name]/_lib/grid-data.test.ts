@@ -66,3 +66,23 @@ it("leaves out hidden columns", () => {
   expect(data.rows[1]).toEqual(["2", "x"]);
   expect(data.originals[1]).toEqual(["2", "x"]);
 });
+
+it("treats a column named toString as untouched unless it was edited", () => {
+  const odd: SchemaTable = { ...table, columns: [column("id", false), column("toString", true)] };
+  const oddPage: RowsPage = {
+    columns: [
+      { name: "id", type: "integer" },
+      { name: "toString", type: "text" },
+    ],
+    rows: [["1", "a"]],
+    hasMore: false,
+  };
+  const oddNames = keyColumns(odd);
+  const plain = gridData(oddPage, odd, addNewRow(emptyStaged), []);
+  expect(plain.meta.map((row) => row.dirty)).toEqual([[false, false], [false, false]]);
+  expect(plain.rows).toEqual([[null, null], ["1", "a"]]);
+  const edited = editCell(emptyStaged, oddNames, keyOf(oddNames, oddPage.columns, ["1", "a"]), "toString", "b", "a");
+  const data = gridData(oddPage, odd, edited, []);
+  expect(data.rows).toEqual([["1", "b"]]);
+  expect(data.meta[0].dirty).toEqual([false, true]);
+});

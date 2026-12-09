@@ -27,7 +27,7 @@ export function GridHeader({ table, columns, sort, onSort, edit }: Props) {
         >
           <Checkbox
             aria-label="Select all rows"
-            disabled={selectable.length === 0}
+            disabled={edit.locked || selectable.length === 0}
             checked={selectable.length > 0 && selectable.every((meta) => edit.ticked.includes(meta.id))}
             onCheckedChange={(checked) => edit.onTickAll(checked === true)}
           />

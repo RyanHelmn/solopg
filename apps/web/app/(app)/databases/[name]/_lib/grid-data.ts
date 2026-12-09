@@ -1,4 +1,4 @@
-import { keyColumns, keyOf, newRowId, rowId, type Key, type Staged } from "./staged";
+import { dict, keyColumns, keyOf, newRowId, rowId, type Key, type Staged } from "./staged";
 import type { Cell, Column, RowsPage, SchemaTable } from "./types";
 
 export type RowMeta = { id: string; kind: "existing" | "new" | "deleted"; dirty: boolean[] };
@@ -17,21 +17,21 @@ export function gridData(page: RowsPage, table: SchemaTable, staged: Staged, hid
   const columnNames = page.columns.map((column) => column.name);
   const shown = columnNames.map((_, col) => col).filter((col) => !hidden.includes(columnNames[col]));
   const created = staged.inserts.map((row) => ({
-    cells: columnNames.map((name) => row.values[name] ?? null),
-    meta: { id: newRowId(row.id), kind: "new" as const, dirty: columnNames.map((name) => name in row.values) },
+    cells: columnNames.map((name) => (Object.hasOwn(row.values, name) ? row.values[name] : null)),
+    meta: { id: newRowId(row.id), kind: "new" as const, dirty: columnNames.map((name) => Object.hasOwn(row.values, name)) },
     key: null,
     original: [] as Cell[],
   }));
   const existing = page.rows.map((row) => {
     const key = keyOf(names, page.columns, row);
     const id = rowId(names, key);
-    const set = staged.edits[id]?.set ?? {};
+    const set = staged.edits[id]?.set ?? dict();
     return {
-      cells: row.map((value, col) => (columnNames[col] in set ? set[columnNames[col]] : value)),
+      cells: row.map((value, col) => (Object.hasOwn(set, columnNames[col]) ? set[columnNames[col]] : value)),
       meta: {
         id,
         kind: id in staged.deleted ? ("deleted" as const) : ("existing" as const),
-        dirty: columnNames.map((name) => name in set),
+        dirty: columnNames.map((name) => Object.hasOwn(set, name)),
       },
       key,
       original: row,

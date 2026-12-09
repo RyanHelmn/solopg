@@ -24,6 +24,10 @@ export type SaveResult = { updated: number; inserted: number; deleted: number; u
 
 export const MAX_CHANGES = 500;
 
+export function dict(): Record<string, Cell> {
+  return Object.create(null);
+}
+
 export const emptyStaged: Staged = { nextId: 0, edits: {}, inserts: [], deleted: {} };
 
 const keyIdSchema = z.array(z.string().nullable());
@@ -49,7 +53,7 @@ function keyFromId(names: string[], id: string): Key {
 
 export function editCell(staged: Staged, names: string[], key: Key, column: string, value: Cell, original: Cell): Staged {
   const id = rowId(names, key);
-  const set = { ...staged.edits[id]?.set };
+  const set = Object.assign(dict(), staged.edits[id]?.set);
   if (value === original) delete set[column];
   else set[column] = value;
   const edits = { ...staged.edits };
@@ -61,12 +65,12 @@ export function editCell(staged: Staged, names: string[], key: Key, column: stri
 export function editNewCell(staged: Staged, id: number, column: string, value: Cell): Staged {
   return {
     ...staged,
-    inserts: staged.inserts.map((row) => (row.id === id ? { ...row, values: { ...row.values, [column]: value } } : row)),
+    inserts: staged.inserts.map((row) => (row.id === id ? { ...row, values: Object.assign(dict(), row.values, { [column]: value }) } : row)),
   };
 }
 
 export function addNewRow(staged: Staged): Staged {
-  return { ...staged, nextId: staged.nextId + 1, inserts: [{ id: staged.nextId, values: {} }, ...staged.inserts] };
+  return { ...staged, nextId: staged.nextId + 1, inserts: [{ id: staged.nextId, values: dict() }, ...staged.inserts] };
 }
 
 export function deleteRows(staged: Staged, names: string[], ids: string[]): Staged {

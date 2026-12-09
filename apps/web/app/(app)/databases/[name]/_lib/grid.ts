@@ -16,6 +16,7 @@ export type Position = { row: number; col: number };
 export type Cursor = Position & { id: string | null; mode: "selected" | "editing" | "viewing"; initial: string };
 
 export type GridEdit = {
+  locked: boolean;
   meta: RowMeta[];
   nullable: boolean[];
   ticked: string[];

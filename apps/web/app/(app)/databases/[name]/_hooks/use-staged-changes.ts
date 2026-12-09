@@ -35,7 +35,7 @@ export function useStagedChanges(name: string, table: SchemaTable, scope: string
     });
 
   const mutation = useMutation({
-    mutationFn: (body: ChangesBody) =>
+    mutationFn: ({ body }: { body: ChangesBody; scope: string }) =>
       api<SaveResult>(`/databases/${encodeURIComponent(name)}/explorer/changes`, { method: "POST", body }),
     onSuccess: async ({ updated, inserted, deleted, undo }) => {
       recordSave(name, { schema: undo.schema, table: undo.table, updated, inserted, deleted, undo });
@@ -53,7 +53,7 @@ export function useStagedChanges(name: string, table: SchemaTable, scope: string
     ticked,
     count: countChanges(staged),
     saving: mutation.isPending,
-    error: mutation.error,
+    error: mutation.variables?.scope === scope ? mutation.error : null,
     commit: (id: string, key: Key | null, column: string, value: Cell, original: Cell) =>
       update((current) => ({
         staged:
@@ -72,7 +72,7 @@ export function useStagedChanges(name: string, table: SchemaTable, scope: string
       mutation.reset();
       update(() => ({ staged: emptyStaged, ticked: [] }));
     },
-    save: () => mutation.mutate(buildChanges(table, staged)),
+    save: () => mutation.mutate({ body: buildChanges(table, staged), scope }),
   };
 }
 

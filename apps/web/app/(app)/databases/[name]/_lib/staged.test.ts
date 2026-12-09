@@ -66,3 +66,14 @@ it("keeps composite keys in primary key column order", () => {
   expect(rowId(names, { b: "2", a: "1" })).toBe('["2","1"]');
   expect(deleteRows(emptyStaged, names, ['["2","1"]']).deleted).toEqual({ '["2","1"]': { b: "2", a: "1" } });
 });
+
+it("stages an edit to a column named __proto__ without touching prototypes", () => {
+  const staged = editCell(emptyStaged, pk, key("1"), "__proto__", "x", "y");
+  const [update] = buildChanges(table, staged).updates;
+  expect(Object.getPrototypeOf(update.set)).toBeNull();
+  expect(JSON.stringify(update.set)).toBe('{"__proto__":"x"}');
+  expect(({} as Record<string, unknown>).x).toBeUndefined();
+  const created = editNewCell(addNewRow(emptyStaged), 0, "__proto__", "z");
+  expect(JSON.stringify(buildChanges(table, created).inserts)).toBe('[{"__proto__":"z"}]');
+  expect(editCell(staged, pk, key("1"), "__proto__", "y", "y").edits).toEqual({});
+});

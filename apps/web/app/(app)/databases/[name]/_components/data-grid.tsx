@@ -81,7 +81,7 @@ function Grid({ columns, rows, sort = null, onSort, edit = null, emptyMessage = 
     virtualizer.scrollToIndex(row, { align: "auto" });
   };
 
-  const canEdit = (row: number) => edit !== null && edit.meta[row]?.kind !== "deleted";
+  const canEdit = (row: number) => edit !== null && !edit.locked && edit.meta[row]?.kind !== "deleted";
 
   const truncatedAt = (row: number, col: number) => {
     const element = document.getElementById(cellId(row, col))?.querySelector("[data-value]");
@@ -94,7 +94,7 @@ function Grid({ columns, rows, sort = null, onSort, edit = null, emptyMessage = 
   };
 
   const finish = (value: Cell | undefined, refocus: boolean) => {
-    if (active && value !== undefined) edit?.onCommit(active.row, active.col, value);
+    if (active && value !== undefined && !edit?.locked) edit?.onCommit(active.row, active.col, value);
     setCursor(active && { ...active, mode: "selected" });
     if (refocus) scrollRef.current?.focus();
   };

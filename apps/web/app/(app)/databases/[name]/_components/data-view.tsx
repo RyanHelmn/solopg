@@ -13,6 +13,7 @@ type Props = {
   query: TableRows;
   grid: GridData | null;
   edit: GridEdit | undefined;
+  onFollow: (col: number, value: string) => void;
   sort: Sort | null;
   emptyMessage: string;
   onSort: (column: string) => void;
@@ -20,7 +21,7 @@ type Props = {
   ariaLabel: string;
 };
 
-export function DataView({ query, grid, edit, sort, emptyMessage, onSort, resetKey, ariaLabel }: Props) {
+export function DataView({ query, grid, edit, onFollow, sort, emptyMessage, onSort, resetKey, ariaLabel }: Props) {
   if (query.isPending && !query.error) return <RowsSkeleton />;
   return (
     <>
@@ -37,6 +38,8 @@ export function DataView({ query, grid, edit, sort, emptyMessage, onSort, resetK
             sort={sort}
             onSort={onSort}
             edit={edit}
+            links={grid.references.map((reference) => reference !== null)}
+            onFollow={onFollow}
             resetKey={resetKey}
             emptyMessage={emptyMessage}
             ariaLabel={ariaLabel}

@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
+import { columnOptions } from "../_lib/column-types";
 import { FILTER_LABELS, FILTER_OPS, needsValue, type Filter } from "../_lib/filters";
 import type { SchemaColumn } from "../_lib/types";
 
@@ -22,6 +23,7 @@ export function AddFilterForm({ columns, onAdd }: Props) {
   const {
     register,
     handleSubmit,
+    setValue,
     watch,
     formState: { errors },
   } = useForm<Values>({
@@ -29,6 +31,9 @@ export function AddFilterForm({ columns, onAdd }: Props) {
     defaultValues: { column: columns[0]?.name ?? "", op: "eq", value: "" },
   });
   const op = watch("op");
+  const column = columns.find((candidate) => candidate.name === watch("column"));
+  const options = (op === "eq" || op === "neq") && column ? columnOptions(column) : null;
+  const clearValue = { onChange: () => setValue("value", "") };
   return (
     <form
       className="grid gap-3"
@@ -36,7 +41,7 @@ export function AddFilterForm({ columns, onAdd }: Props) {
     >
       <div className="grid gap-1.5">
         <Label htmlFor="filter-column">Column</Label>
-        <NativeSelect id="filter-column" {...register("column")}>
+        <NativeSelect id="filter-column" {...register("column", clearValue)}>
           {columns.map((column) => (
             <option key={column.name} value={column.name}>
               {column.name}
@@ -57,7 +62,18 @@ export function AddFilterForm({ columns, onAdd }: Props) {
       {needsValue(op) && (
         <div className="grid gap-1.5">
           <Label htmlFor="filter-value">Value</Label>
-          <Input id="filter-value" autoComplete="off" aria-invalid={errors.value ? true : undefined} {...register("value")} />
+          {options ? (
+            <NativeSelect id="filter-value" aria-invalid={errors.value ? true : undefined} {...register("value")}>
+              <option value="">Choose a value</option>
+              {options.map((option) => (
+                <option key={option.value} value={option.label}>
+                  {option.label}
+                </option>
+              ))}
+            </NativeSelect>
+          ) : (
+            <Input id="filter-value" autoComplete="off" aria-invalid={errors.value ? true : undefined} {...register("value")} />
+          )}
           {errors.value && <p className="text-[13px] text-destructive">{errors.value.message}</p>}
         </div>
       )}

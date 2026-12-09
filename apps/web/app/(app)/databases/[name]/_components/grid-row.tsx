@@ -15,13 +15,15 @@ type Props = {
   edit: GridEdit | null;
   cellId: (row: number, col: number) => string;
   canEdit: (row: number, col: number) => boolean;
+  links: boolean[] | undefined;
+  onFollow: ((col: number, value: string) => void) | undefined;
   onSelect: (row: number, col: number) => void;
   onEdit: (row: number, col: number) => void;
   onFinish: (value: Cell | undefined, refocus: boolean, step?: 1 | -1) => void;
   onViewChange: (open: boolean) => void;
 };
 
-export function GridRow({ widths, columns, row, index, start, width, cursor, edit, cellId, canEdit, onSelect, onEdit, onFinish, onViewChange }: Props) {
+export function GridRow({ widths, columns, row, index, start, width, cursor, edit, cellId, canEdit, links, onFollow, onSelect, onEdit, onFinish, onViewChange }: Props) {
   const meta = edit?.meta[index];
   const offset = edit ? 2 : 1;
   return (
@@ -59,6 +61,8 @@ export function GridRow({ widths, columns, row, index, start, width, cursor, edi
           dirty={meta?.dirty[col] ?? false}
           nullable={edit?.nullable[col] ?? false}
           editable={canEdit(index, col)}
+          options={edit?.options[col] ?? null}
+          onFollow={links?.[col] && onFollow ? (value) => onFollow(col, value) : undefined}
           onSelect={() => onSelect(index, col)}
           onEdit={() => onEdit(index, col)}
           onFinish={onFinish}

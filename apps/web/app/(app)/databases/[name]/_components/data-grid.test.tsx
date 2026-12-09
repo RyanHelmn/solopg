@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -30,6 +30,7 @@ function editing(overrides: Partial<GridEdit> = {}): GridEdit {
     meta: rows.map((_, index) => ({ id: `r${index}`, kind: "existing", dirty: [false, false, false] })),
     nullable: [false, true, true],
     readOnly: [false, false, false],
+    options: [null, null, null],
     ticked: [],
     onCommit: vi.fn(),
     onTick: vi.fn(),
@@ -553,4 +554,91 @@ it("widens columns on load to fit their header and values, up to a cap, and neve
   await screen.findByText("1");
   const widths = screen.getAllByRole("columnheader").map((header) => header.style.width);
   expect(widths).toEqual(["271px", "301px", "400px"]);
+});
+
+const typed: Column[] = [
+  { name: "plan", type: "plan" },
+  { name: "active", type: "boolean" },
+  { name: "name", type: "text" },
+];
+const typedEdit = (overrides: Partial<GridEdit> = {}) =>
+  editing({
+    nullable: [true, false, true],
+    options: [
+      [
+        { value: "free", label: "free" },
+        { value: "pro", label: "pro" },
+      ],
+      [
+        { value: "t", label: "true" },
+        { value: "f", label: "false" },
+      ],
+      null,
+    ],
+    ...overrides,
+  });
+const typedRows: Cell[][] = [
+  ["free", "t", "Ada"],
+  [null, "f", "Bo"],
+];
+
+it("shows booleans as true and false and edits enum and boolean cells with a dropdown that offers NULL only when allowed", async () => {
+  const edit = typedEdit();
+  render(<DataGrid columns={typed} rows={typedRows} edit={edit} ariaLabel="Rows" />);
+  expect(await screen.findByText("true")).toBeInTheDocument();
+  expect(screen.getByText("false")).toBeInTheDocument();
+  await userEvent.dblClick(screen.getByText("free"));
+  const plan = screen.getByRole("combobox", { name: "Edit plan" });
+  expect(plan).toHaveValue("0");
+  expect(within(plan).getAllByRole("option").map((option) => option.textContent)).toEqual(["free", "pro", "NULL"]);
+  await userEvent.selectOptions(plan, "pro");
+  expect(edit.onCommit).toHaveBeenCalledWith(0, 0, "pro");
+  expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+  await userEvent.dblClick(screen.getByText("free"));
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "Edit plan" }), "NULL");
+  expect(edit.onCommit).toHaveBeenLastCalledWith(0, 0, null);
+  await userEvent.dblClick(screen.getByText("true"));
+  const active = screen.getByRole("combobox", { name: "Edit active" });
+  expect(within(active).getAllByRole("option").map((option) => option.textContent)).toEqual(["true", "false"]);
+  await userEvent.selectOptions(active, "false");
+  expect(edit.onCommit).toHaveBeenLastCalledWith(0, 1, "f");
+});
+
+it("stages nothing when a dropdown is left with Escape or Tab, and Tab carries on to the next cell", async () => {
+  const edit = typedEdit();
+  render(<DataGrid columns={typed} rows={typedRows} edit={edit} ariaLabel="Rows" />);
+  await userEvent.dblClick(await screen.findByText("free"));
+  await userEvent.keyboard("{Escape}");
+  expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+  await userEvent.keyboard("{Enter}");
+  expect(screen.getByRole("combobox", { name: "Edit plan" })).toHaveFocus();
+  await userEvent.keyboard("{Tab}");
+  expect(screen.getByRole("combobox", { name: "Edit active" })).toHaveFocus();
+  await userEvent.keyboard("{Tab}");
+  expect(screen.getByRole("textbox", { name: "Edit name" })).toHaveFocus();
+  expect(edit.onCommit).not.toHaveBeenCalled();
+});
+
+it("offers a link on a selected foreign-key cell that has a value, and follows it", async () => {
+  const onFollow = vi.fn();
+  render(<DataGrid columns={columns} rows={rows} links={[false, true, false]} onFollow={onFollow} ariaLabel="Rows" />);
+  await userEvent.click(await screen.findByText("1"));
+  expect(screen.queryByRole("button", { name: /points to/ })).not.toBeInTheDocument();
+  await userEvent.click(screen.getByText("Ada"));
+  await userEvent.click(screen.getByRole("button", { name: "Open the row name points to" }));
+  expect(onFollow).toHaveBeenCalledWith(1, "Ada");
+  await userEvent.click(screen.getAllByText("NULL")[0]);
+  expect(screen.queryByRole("button", { name: /points to/ })).not.toBeInTheDocument();
+});
+
+it("keeps the horizontal scroll position when the grid is rebuilt for a new sort", async () => {
+  const { rerender } = render(<DataGrid columns={columns} rows={rows} resetKey="a" ariaLabel="Rows" />);
+  await screen.findByText("Ada");
+  const grid = screen.getByRole("grid", { name: "Rows" });
+  grid.scrollLeft = 240;
+  fireEvent.scroll(grid);
+  rerender(<DataGrid columns={columns} rows={rows} resetKey="b" ariaLabel="Rows" />);
+  const rebuilt = await screen.findByRole("grid", { name: "Rows" });
+  expect(rebuilt).not.toBe(grid);
+  await waitFor(() => expect(rebuilt.scrollLeft).toBe(240));
 });

@@ -1,5 +1,5 @@
 import { columnSizingFeature, columnResizingFeature, tableFeatures, type ReactTable } from "@tanstack/react-table";
-import { isJsonType } from "./column-types";
+import { isJsonType, type Option } from "./column-types";
 import type { RowMeta } from "./grid-data";
 import type { Cell, Column } from "./types";
 
@@ -13,13 +13,14 @@ export const CHECK_WIDTH = 36;
 
 export type Position = { row: number; col: number };
 
-export type Cursor = Position & { id: string | null; mode: "selected" | "editing" | "viewing"; initial: string };
+export type Cursor = Position & { id: string | null; mode: "selected" | "editing" | "viewing"; initial: string; tabbed: boolean };
 
 export type GridEdit = {
   locked: boolean;
   meta: RowMeta[];
   nullable: boolean[];
   readOnly: boolean[];
+  options: (Option[] | null)[];
   ticked: string[];
   onCommit: (row: number, col: number, value: Cell) => void;
   onTick: (id: string, checked: boolean) => void;

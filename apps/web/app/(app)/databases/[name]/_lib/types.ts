@@ -1,6 +1,8 @@
 export type Column = { name: string; type: string };
 export type Cell = string | null;
 
+export type Reference = { schema: string; table: string; column: string };
+
 export type SchemaColumn = {
   name: string;
   type: string;
@@ -9,6 +11,8 @@ export type SchemaColumn = {
   primaryKey: boolean;
   generated: boolean;
   identity: "always" | "default" | null;
+  enumValues: string[] | null;
+  references: Reference | null;
 };
 
 export type TableKind = "table" | "view" | "materialized view" | "partitioned table" | "foreign table";

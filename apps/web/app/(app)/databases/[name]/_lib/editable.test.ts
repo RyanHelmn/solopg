@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { columnReadOnly, readOnlyReason } from "./editable";
 import type { SchemaTable } from "./types";
 
-const column = (name: string, primaryKey: boolean) => ({ name, type: "integer", nullable: false, default: null, primaryKey, generated: false, identity: null });
+const column = (name: string, primaryKey: boolean) => ({ name, type: "integer", nullable: false, default: null, primaryKey, generated: false, identity: null, enumValues: null, references: null });
 const table = (kind: SchemaTable["kind"], primaryKey: boolean): SchemaTable => ({
   schema: "public",
   name: "t",

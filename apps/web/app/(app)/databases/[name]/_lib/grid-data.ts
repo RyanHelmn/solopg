@@ -1,6 +1,7 @@
 import { columnReadOnly } from "./editable";
 import { dict, keyColumns, keyOf, newRowId, rowId, type Key, type Staged } from "./staged";
-import type { Cell, Column, RowsPage, SchemaTable } from "./types";
+import { columnOptions, type Option } from "./column-types";
+import type { Cell, Column, Reference, RowsPage, SchemaTable } from "./types";
 
 export type RowMeta = { id: string; kind: "existing" | "new" | "deleted"; dirty: boolean[] };
 
@@ -12,6 +13,8 @@ export type GridData = {
   originals: Cell[][];
   nullable: boolean[];
   readOnly: boolean[];
+  options: (Option[] | null)[];
+  references: (Reference | null)[];
 };
 
 export function gridData(page: RowsPage, table: SchemaTable, staged: Staged, hidden: string[]): GridData {
@@ -50,5 +53,7 @@ export function gridData(page: RowsPage, table: SchemaTable, staged: Staged, hid
     originals: combined.map((row) => shown.map((col) => row.original[col] ?? null)),
     nullable: schemaColumns.map((column) => column?.nullable ?? false),
     readOnly,
+    options: schemaColumns.map((column) => (column ? columnOptions(column) : null)),
+    references: schemaColumns.map((column) => column?.references ?? null),
   };
 }

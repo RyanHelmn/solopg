@@ -2,7 +2,7 @@
 
 import { createColumnHelper, useTable } from "@tanstack/react-table";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { defaultColumnWidth } from "../_lib/column-types";
 import { fittedWidth } from "../_lib/fit-width";
 import { CHECK_WIDTH, HEADER_HEIGHT, ROW_HEIGHT, gridFeatures, isExpandable, opensPopover, tabStop, type Cursor, type GridEdit, type Position } from "../_lib/grid";
@@ -16,6 +16,8 @@ type Props = {
   sort?: Sort | null;
   onSort?: (column: string) => void;
   edit?: GridEdit | null;
+  links?: boolean[];
+  onFollow?: (col: number, value: string) => void;
   resetKey?: string | number;
   emptyMessage?: string;
   ariaLabel: string;
@@ -27,10 +29,11 @@ const INITIAL_FIT_CAP = 400;
 
 export function DataGrid(props: Props) {
   const key = `${props.resetKey ?? ""}\n${props.columns.map((column) => `${column.name}:${column.type}`).join("\n")}`;
-  return <Grid key={key} {...props} />;
+  const scrollLeft = useRef(0);
+  return <Grid key={key} {...props} scrollLeft={scrollLeft} />;
 }
 
-function Grid({ columns, rows, sort = null, onSort, edit = null, emptyMessage = "No rows", ariaLabel }: Props) {
+function Grid({ columns, rows, sort = null, onSort, edit = null, links, onFollow, emptyMessage = "No rows", ariaLabel, scrollLeft }: Props & { scrollLeft: RefObject<number> }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const gridId = useId();
   const [cursor, setCursor] = useState<Cursor | null>(null);
@@ -64,6 +67,12 @@ function Grid({ columns, rows, sort = null, onSort, edit = null, emptyMessage = 
   const items = virtualizer.getVirtualItems();
 
   const fitted = useRef(false);
+  const restored = useRef(false);
+  useLayoutEffect(() => {
+    if (restored.current || !fitted.current || !scrollRef.current) return;
+    restored.current = true;
+    scrollRef.current.scrollLeft = scrollLeft.current;
+  });
   useLayoutEffect(() => {
     const grid = scrollRef.current;
     if (fitted.current || !grid?.querySelector("[role=gridcell] [data-value]")) return;
@@ -90,8 +99,8 @@ function Grid({ columns, rows, sort = null, onSort, edit = null, emptyMessage = 
     }
   }, [activeRow, activeCol, gridId]);
 
-  const place = (row: number, col: number, mode: Cursor["mode"], initial = "") =>
-    setCursor({ row, col, mode, initial, id: edit?.meta[row]?.id ?? null });
+  const place = (row: number, col: number, mode: Cursor["mode"], initial = "", tabbed = false) =>
+    setCursor({ row, col, mode, initial, tabbed, id: edit?.meta[row]?.id ?? null });
 
   const select = (row: number, col: number) => {
     place(row, col, "selected");
@@ -110,7 +119,8 @@ function Grid({ columns, rows, sort = null, onSort, edit = null, emptyMessage = 
 
   const startEdit = (row: number, col: number, initial: string) => {
     if (!canEdit(row, col)) return;
-    place(row, col, opensPopover(columns[col], rows[row][col], truncatedAt(row, col)) ? "viewing" : "editing", initial);
+    const inPlace = edit?.options[col] || !opensPopover(columns[col], rows[row][col], truncatedAt(row, col));
+    place(row, col, inPlace ? "editing" : "viewing", initial);
   };
 
   const last = { row: rows.length - 1, col: columns.length - 1 };
@@ -119,8 +129,8 @@ function Grid({ columns, rows, sort = null, onSort, edit = null, emptyMessage = 
     if (active && value !== undefined && !edit?.locked) edit?.onCommit(active.row, active.col, value);
     let next = active && step ? tabStop(active, last, step) : null;
     while (next && step && !canEdit(next.row, next.col)) next = tabStop(next, last, step);
-    if (next && !opensPopover(columns[next.col], rows[next.row][next.col], truncatedAt(next.row, next.col)))
-      place(next.row, next.col, "editing", rows[next.row][next.col] ?? "");
+    if (next && (edit?.options[next.col] || !opensPopover(columns[next.col], rows[next.row][next.col], truncatedAt(next.row, next.col))))
+      place(next.row, next.col, "editing", rows[next.row][next.col] ?? "", true);
     else if (next) select(next.row, next.col);
     else setCursor(active && { ...active, mode: "selected" });
     if (refocus) scrollRef.current?.focus();
@@ -185,6 +195,9 @@ function Grid({ columns, rows, sort = null, onSort, edit = null, emptyMessage = 
         aria-activedescendant={active ? cellId(active.row, active.col) : undefined}
         tabIndex={0}
         onKeyDown={onKeyDown}
+        onScroll={(event) => {
+          if (restored.current) scrollLeft.current = event.currentTarget.scrollLeft;
+        }}
         className="min-w-0 flex-1 overflow-auto outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
         style={{ scrollPaddingTop: HEADER_HEIGHT, scrollPaddingLeft: edit ? CHECK_WIDTH : 0 }}
       >
@@ -211,6 +224,8 @@ function Grid({ columns, rows, sort = null, onSort, edit = null, emptyMessage = 
                   edit={edit}
                   cellId={cellId}
                   canEdit={canEdit}
+                  links={links}
+                  onFollow={onFollow}
                   onSelect={select}
                   onEdit={(row, col) => startEdit(row, col, rows[row][col] ?? "")}
                   onFinish={finish}

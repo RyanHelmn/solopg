@@ -1,5 +1,6 @@
 "use client";
 
+import { useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import type { StagedChanges } from "../_hooks/use-staged-changes";
@@ -35,6 +36,7 @@ type Props = {
 };
 
 export function TablePane({ name, table, params, query, staged, hidden, guard, onToggleColumn, onChange }: Props) {
+  const queryClient = useQueryClient();
   const [refreshes, setRefreshes] = useState(0);
   const reason = readOnlyReason(table);
   const page = query.data;
@@ -47,6 +49,7 @@ export function TablePane({ name, table, params, query, staged, hidden, guard, o
           meta: grid.meta,
           nullable: grid.nullable,
           readOnly: grid.readOnly,
+          options: grid.options,
           ticked: staged.ticked,
           onCommit: (row: number, col: number, value: Cell) =>
             staged.commit(grid.meta[row].id, grid.keys[row], grid.columns[col].name, value, grid.originals[row][col]),
@@ -99,6 +102,7 @@ export function TablePane({ name, table, params, query, staged, hidden, guard, o
                 guard(() => {
                   setRefreshes((count) => count + 1);
                   void query.refetch();
+                  void queryClient.invalidateQueries({ queryKey: ["explorer", name, "schema"] });
                 })
               }
             />
@@ -120,6 +124,18 @@ export function TablePane({ name, table, params, query, staged, hidden, guard, o
         query={query}
         grid={grid}
         edit={edit}
+        onFollow={(col, value) => {
+          const reference = grid?.references[col];
+          if (!reference) return;
+          guard(() =>
+            onChange({
+              table: `${reference.schema}.${reference.table}`,
+              sort: null,
+              filters: [{ column: reference.column, op: "eq", value }],
+              offset: 0,
+            }),
+          );
+        }}
         sort={params.sort}
         emptyMessage={emptyMessage}
         onSort={onSort}

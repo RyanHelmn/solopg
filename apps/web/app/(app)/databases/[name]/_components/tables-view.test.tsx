@@ -43,6 +43,8 @@ const column = (name: string, type = "text", primaryKey = name === "id", nullabl
   primaryKey,
   generated: false,
   identity: null,
+  enumValues: null,
+  references: null,
 });
 
 const tables: Schema["tables"] = [
@@ -618,4 +620,67 @@ it("says there are no rows on this page when the offset is past the end", async 
   setup({ rows: () => ({ ...ordersPage, rows: [], hasMore: false }) });
   expect(await screen.findByText("No rows on this page.")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Previous page" })).toBeEnabled();
+});
+
+const typedTables: Schema["tables"] = [
+  {
+    schema: "public",
+    name: "orders",
+    kind: "table",
+    estimatedRows: 2,
+    columns: [
+      column("id", "integer"),
+      { ...column("status", "order_status"), enumValues: ["new", "paid"] },
+      { ...column("customer_id", "integer"), references: { schema: "public", table: "customers", column: "id" } },
+      column("gift", "boolean"),
+    ],
+  },
+  tables[1],
+];
+const typedPage: RowsPage = {
+  columns: [
+    { name: "id", type: "integer" },
+    { name: "status", type: "order_status" },
+    { name: "customer_id", type: "integer" },
+    { name: "gift", type: "boolean" },
+  ],
+  rows: [["1", "new", "7", "t"]],
+  hasMore: false,
+};
+
+it("offers the allowed values when filtering an enum or boolean column by equality, and free text otherwise", async () => {
+  const { rowRequests } = setup({ tables: typedTables, rows: () => typedPage });
+  await screen.findByRole("grid");
+  await userEvent.click(screen.getByRole("button", { name: "Filters" }));
+  expect(screen.getByLabelText("Value")).toHaveRole("textbox");
+  await userEvent.selectOptions(screen.getByLabelText("Column"), "status");
+  expect(within(screen.getByLabelText("Value")).getAllByRole("option").map((option) => option.textContent)).toEqual(["Choose a value", "new", "paid"]);
+  await userEvent.click(screen.getByRole("button", { name: "Apply filter" }));
+  expect(await screen.findByText("Enter a value.")).toBeInTheDocument();
+  await userEvent.selectOptions(screen.getByLabelText("Operator"), "contains");
+  expect(screen.getByLabelText("Value")).toHaveRole("textbox");
+  await userEvent.selectOptions(screen.getByLabelText("Operator"), "does not equal");
+  await userEvent.selectOptions(screen.getByLabelText("Column"), "gift");
+  await userEvent.selectOptions(screen.getByLabelText("Value"), "false");
+  await userEvent.click(screen.getByRole("button", { name: "Apply filter" }));
+  await waitFor(() => expect(rowRequests().at(-1)?.searchParams.get("filters")).toBe(JSON.stringify([{ column: "gift", op: "neq", value: "false" }])));
+});
+
+it("opens the referenced table filtered to the row a foreign-key cell points to", async () => {
+  const { rowRequests } = setup({ tables: typedTables, rows: () => typedPage });
+  await userEvent.click(await screen.findByText("7"));
+  await userEvent.click(screen.getByRole("button", { name: "Open the row customer_id points to" }));
+  await waitFor(() => expect(rowRequests().at(-1)?.searchParams.get("table")).toBe("customers"));
+  expect(rowRequests().at(-1)?.searchParams.get("filters")).toBe(JSON.stringify([{ column: "id", op: "eq", value: "7" }]));
+  expect(screen.getByRole("button", { name: /customers/ })).toHaveAttribute("aria-current", "true");
+});
+
+it("stages a dropdown choice and saves it", async () => {
+  const { changeBodies } = setup({ tables: typedTables, rows: () => typedPage });
+  await userEvent.dblClick(await screen.findByText("true"));
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "Edit gift" }), "false");
+  expect(await screen.findByText("1 change")).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(changeBodies()).toHaveLength(1));
+  expect(changeBodies()[0].updates).toEqual([{ key: { id: "1" }, set: { gift: "f" } }]);
 });

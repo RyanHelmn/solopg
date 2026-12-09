@@ -22,7 +22,16 @@ select n.nspname, c.relname,
   a.attname, pg_catalog.format_type(a.atttypid, a.atttypmod), (not a.attnotnull)::text,
   pg_catalog.pg_get_expr(d.adbin, d.adrelid),
   coalesce(a.attnum = any (pk.conkey), false)::text,
-  (a.attgenerated <> '')::text, a.attidentity::text
+  (a.attgenerated <> '')::text, a.attidentity::text,
+  (select pg_catalog.json_agg(e.enumlabel order by e.enumsortorder)::text
+     from pg_catalog.pg_enum e where e.enumtypid = a.atttypid),
+  (select pg_catalog.json_build_array(fn.nspname, fc.relname, fa.attname)::text
+     from pg_catalog.pg_constraint fk
+     join pg_catalog.pg_class fc on fc.oid = fk.confrelid
+     join pg_catalog.pg_namespace fn on fn.oid = fc.relnamespace
+     join pg_catalog.pg_attribute fa on fa.attrelid = fk.confrelid and fa.attnum = fk.confkey[1]
+     where fk.conrelid = c.oid and fk.contype = 'f' and fk.conkey = array[a.attnum]
+     order by fk.oid limit 1)
 from pg_catalog.pg_class c
 join pg_catalog.pg_namespace n on n.oid = c.relnamespace
 left join pg_catalog.pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
@@ -87,7 +96,7 @@ export class ExplorerService {
       const [result] = await session.query(SCHEMA_SQL);
       const tables: Record<string, unknown>[] = [];
       let current: { schema: string; name: string; columns: unknown[] } | undefined;
-      for (const [schema, table, kind, estimated, column, type, nullable, def, primaryKey, generated, identity] of result.rows) {
+      for (const [schema, table, kind, estimated, column, type, nullable, def, primaryKey, generated, identity, enumValues, reference] of result.rows) {
         if (current?.schema !== schema || current.name !== table) {
           current = { schema: schema!, name: table!, columns: [] };
           tables.push({
@@ -99,6 +108,7 @@ export class ExplorerService {
           });
         }
         if (column !== null) {
+          const [refSchema, refTable, refColumn] = reference ? (JSON.parse(reference) as string[]) : [];
           current.columns.push({
             name: column,
             type,
@@ -107,6 +117,8 @@ export class ExplorerService {
             primaryKey: primaryKey === "true",
             generated: generated === "true",
             identity: identity === "a" ? "always" : identity === "d" ? "default" : null,
+            enumValues: enumValues ? (JSON.parse(enumValues) as string[]) : null,
+            references: reference ? { schema: refSchema, table: refTable, column: refColumn } : null,
           });
         }
       }

@@ -34,7 +34,7 @@ it("shows running and failed imports but not done ones", async () => {
   expect(screen.getByText("Copying…")).toBeInTheDocument();
   expect(screen.getByText("broken")).toBeInTheDocument();
   expect(screen.getByText("Failed")).toBeInTheDocument();
-  expect(screen.getByText("Delete the database, then import again.")).toBeInTheDocument();
+  expect(screen.getByText("The log says why. If a database was created, delete it before importing again.")).toBeInTheDocument();
   expect(screen.queryByText("finished")).not.toBeInTheDocument();
 });
 

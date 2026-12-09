@@ -12,7 +12,7 @@ refuse_protected "$N"
 registered "$N"
 OWNER=$(db_owner "$N")
 [ -n "$OWNER" ] || { echo "database $N does not exist"; exit 1; }
-FIXED="'vector','postgis','pg_stat_statements'"
+FIXED=$EXT_FIXED
 ALLOWED="exists (select 1 from pg_available_extension_versions v where v.name = a.name and (v.trusted or v.name in ($FIXED)))"
 case "$ACT" in
   list)

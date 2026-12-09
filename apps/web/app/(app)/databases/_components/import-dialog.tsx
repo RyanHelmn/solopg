@@ -11,7 +11,7 @@ import { MutationDialog } from "./mutation-dialog";
 
 const schema = z.object({
   name: nameSchema,
-  url: z.string().regex(/^postgres(ql)?:\/\//, "Enter a connection string that starts with postgres:// or postgresql://."),
+  url: z.string().trim().regex(/^postgres(ql)?:\/\//, "Enter a connection string that starts with postgres:// or postgresql://."),
 });
 
 export function ImportDialog({ onClose }: { onClose: () => void }) {

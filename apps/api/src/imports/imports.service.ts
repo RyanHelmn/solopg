@@ -24,6 +24,11 @@ export class ImportsService {
       });
   }
 
+  async clear(name: string): Promise<void> {
+    assertNames(name);
+    await this.cli.run(["import-status", name, "--clear"]);
+  }
+
   async get(name: string): Promise<{ state: ImportState; log: string }> {
     assertNames(name);
     const output = await this.cli.run(["import-status", name]);

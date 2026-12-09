@@ -17,6 +17,7 @@ WORK=
 finish() {
   local r=$?
   [ -z "$WORK" ] || rm -rf "$WORK"
+  if [ $MODE = job ]; then rm -f "$JOBS/$NAME.url"; fi
   if [ $MODE = job ]; then if [ $r = 0 ]; then echo "result=ok"; else echo "result=failed"; fi; fi
 }
 trap finish EXIT
@@ -24,6 +25,7 @@ if [ $MODE != run ]; then
   exec 9>"$JOBS/$NAME.lock"
   flock -n 9 || { echo "an import into $NAME is already running: nothing done"; exit 1; }
 fi
+if [ $MODE = start ] && [ -e "$JOBS/$NAME.url" ]; then echo "an import into $NAME is already starting: nothing done"; exit 1; fi
 if [ $MODE = job ]; then
   exec >"$JOBS/$NAME.log" 2>&1
   SRC=$(cat "$JOBS/$NAME.url"); rm -f "$JOBS/$NAME.url"
@@ -34,10 +36,11 @@ else
 fi
 
 RE='^postgres(ql)?://([^:@/?]+)(:([^@/?]*))?@([A-Za-z0-9.-]+)(:([0-9]{1,5}))?/([^/?]+)(\?(.*))?$'
+if [[ "$SRC" =~ %([^0-9A-Fa-f]|[0-9A-Fa-f]?$|[0-9A-Fa-f][^0-9A-Fa-f]|00) ]]; then echo "that connection string has a % that is not part of a valid escape such as %40: nothing done"; exit 1; fi
 [[ "$SRC" =~ $RE ]] || { echo "that is not a connection string Solopg can use: it must look like postgres://user:password@host:port/database. Nothing done"; exit 1; }
 dec() { local v=${1//\\/\\\\}; printf '%b' "${v//%/\\x}"; }
 S_USER=$(dec "${BASH_REMATCH[2]}"); S_PW=$(dec "${BASH_REMATCH[4]}"); S_HOST=${BASH_REMATCH[5]}; S_PORT=${BASH_REMATCH[7]:-5432}; S_DB=$(dec "${BASH_REMATCH[8]}")
-S_SSL=prefer; S_CB=prefer; S_OPT=
+S_SSL=require; S_CB=prefer; S_OPT=
 IFS='&' read -ra PARAMS <<<"${BASH_REMATCH[10]}"
 for p in "${PARAMS[@]}"; do
   k=${p%%=*}; v=$(dec "${p#*=}")
@@ -50,7 +53,7 @@ for p in "${PARAMS[@]}"; do
 done
 [[ "$S_HOST" != *-pooler* ]] || { echo "that is Neon's pooled connection string: remove -pooler from the hostname. Nothing done"; exit 1; }
 if [[ "$S_HOST" == *pooler.supabase.com ]] && [ "$S_PORT" = 6543 ]; then echo "that is Supabase's transaction pooler: use the direct connection string or the session pooler (port 5432). Nothing done"; exit 1; fi
-src() { PGHOST=$S_HOST PGPORT=$S_PORT PGUSER=$S_USER PGPASSWORD=$S_PW PGDATABASE=$S_DB PGSSLMODE=$S_SSL PGCHANNELBINDING=$S_CB PGOPTIONS=$S_OPT PGCONNECT_TIMEOUT=15 "$@"; }
+src() { PGHOST=$S_HOST PGPORT=$S_PORT PGUSER=$S_USER PGPASSWORD=$S_PW PGDATABASE=$S_DB PGSSLMODE=$S_SSL PGCHANNELBINDING=$S_CB PGOPTIONS=$S_OPT PGCONNECT_TIMEOUT=15 PGPASSFILE=/dev/null PGSERVICEFILE=/dev/null PGSYSCONFDIR=/nonexistent PGSSLCERT=/nonexistent PGSSLKEY=/nonexistent "$@"; }
 
 HAVE_DB=$(P -c "select 1 from pg_database where datname='$NAME'")
 HAVE_ROLE=$(P -c "select 1 from pg_roles where rolname='$NAME'")
@@ -61,7 +64,7 @@ else
   [ -z "$HAVE_DB" ] || { echo "database $NAME already exists here: nothing done (use --refresh to wipe and re-copy it)"; exit 1; }
   [ -z "$HAVE_ROLE" ] || { echo "user $NAME already exists here: nothing done"; exit 1; }
 fi
-VER=$(src "$B"/psql -XAtc 'show server_version_num') || { echo "could not connect to the source database: check the connection string. Nothing done"; exit 1; }
+VER=$(src "$B"/psql -XAtc 'show server_version_num') || { echo "could not connect to the source database: check the connection string (a source without TLS needs ?sslmode=disable at the end). Nothing done"; exit 1; }
 [[ "$VER" =~ ^[0-9]+$ ]] || { echo "the source did not answer like a PostgreSQL server: nothing done"; exit 1; }
 MINE=$(P -c 'show server_version_num')
 [ $((VER / 10000)) -le $((MINE / 10000)) ] || { echo "the source runs PostgreSQL $((VER / 10000)), newer than this server's $((MINE / 10000)): it cannot be copied here. Nothing done"; exit 1; }
@@ -75,6 +78,8 @@ while read -r e s; do
   if [[ "$HOSTED" == *" $e "* ]]; then SKIP_EXTS="$SKIP_EXTS $e"; continue; fi
   HERE=$(P -c "select 1 from pg_available_extensions where name='$e'")
   [ -n "$HERE" ] || { echo "extension '$e' is used by the source but not installed on this server: nothing done"; exit 1; }
+  OK=$(P -c "select 1 from pg_available_extension_versions where name = '$e' and (trusted or name in ($EXT_FIXED)) limit 1")
+  [ -n "$OK" ] || { echo "extension '$e' is used by the source, and it is not one Solopg switches on: a server administrator can copy this database by hand. Nothing done"; exit 1; }
   EXTS+=("$e $s")
 done < <(src "$B"/psql -XAtF ' ' -c "select e.extname, n.nspname from pg_extension e join pg_namespace n on n.oid = e.extnamespace where e.extname <> 'plpgsql' order by 1")
 SUPA=$(src "$B"/psql -XAtc "select 1 from pg_roles where rolname = 'supabase_admin'")

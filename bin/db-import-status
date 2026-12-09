@@ -2,7 +2,7 @@
 set -euo pipefail
 # shellcheck source=/dev/null
 . "$(dirname "$(readlink -f "$0")")/lib"
-[ $# -le 1 ] || { echo "usage: solopg import-status [name]"; exit 1; }
+{ [ $# -le 1 ] || { [ $# = 2 ] && [ "$2" = --clear ]; }; } || { echo "usage: solopg import-status [name [--clear]]"; exit 1; }
 need_root
 J=/var/lib/solopg/import
 state() {
@@ -20,5 +20,11 @@ if [ $# = 0 ]; then
 fi
 valid_name "$1"
 [ -f "$J/$1.log" ] || { echo "no import into $1 is on record"; exit 1; }
+if [ $# = 2 ]; then
+  [ "$(state "$1")" != running ] || { echo "the import into $1 is still running: nothing done"; exit 1; }
+  rm -f "$J/$1.log" "$J/$1.lock"
+  echo "cleared the record of the import into $1"
+  exit 0
+fi
 echo "state=$(state "$1")"
 tail -n 200 "$J/$1.log" | grep -v '^result=' || [ $? -eq 1 ]

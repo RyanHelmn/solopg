@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Header, HttpCode, Param, Post } from "@nestjs/common";
+import { Body, Controller, Delete, Get, Header, HttpCode, Param, Post } from "@nestjs/common";
 import { StartImportDto } from "./dto/start-import.dto.js";
 import { ImportsService } from "./imports.service.js";
 
@@ -15,6 +15,12 @@ export class ImportsController {
   @Get()
   list() {
     return this.imports.list();
+  }
+
+  @Delete(":name")
+  @HttpCode(204)
+  clear(@Param("name") name: string) {
+    return this.imports.clear(name);
   }
 
   @Get(":name")

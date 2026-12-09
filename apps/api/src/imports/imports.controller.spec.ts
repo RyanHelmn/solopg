@@ -46,6 +46,13 @@ describe("imports routes", () => {
     expect(cli.run).toHaveBeenCalledWith(["import-status", "shop"]);
   });
 
+  it("DELETE /imports/:name clears the record", async () => {
+    cli.run.mockResolvedValue("cleared\n");
+    await request(app.getHttpServer()).delete("/imports/shop").expect(204);
+    expect(cli.run).toHaveBeenCalledWith(["import-status", "shop", "--clear"]);
+    await request(app.getHttpServer()).delete("/imports/Shop;").expect(400);
+  });
+
   it("needs a session", async () => {
     await app.close();
     ({ app, cli } = await createTestApp(false));

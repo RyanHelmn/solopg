@@ -42,7 +42,7 @@ create table checked (id int check (note()));
 insert into checked values (1);
 truncate who;
 SQL
-URL='postgres://srcuser:p%40ss%20w%2F1@127.0.0.1:5432/src?sslmode=prefer&pgbouncer=true'
+URL='postgres://srcuser:p%40ss%20w%2F1@127.0.0.1:5432/src?sslmode=disable&pgbouncer=true'
 
 echo "--- 1 refusals"
 refuse "import without a name" "usage: solopg import" "$URL" $F import
@@ -52,6 +52,8 @@ refuse "import of something that is not a connection string" "not a connection s
 refuse "import from a unix socket" "not a connection string Solopg can use" "postgres://postgres@%2Fvar%2Frun%2Fpostgresql/postgres" $F import copy
 refuse "import from Neon's pooler" "remove -pooler" "postgres://u:p@ep-x-pooler.eu.aws.neon.tech/db" $F import copy
 refuse "import from Supabase's transaction pooler" "transaction pooler" "postgres://u:p@aws-0-eu.pooler.supabase.com:6543/postgres" $F import copy
+refuse "import with a broken escape" "not part of a valid escape" "postgres://srcuser:p%4@127.0.0.1:5432/src" $F import copy
+refuse "import from a source without TLS, unless asked" "needs ?sslmode=disable" "postgres://srcuser:p%40ss%20w%2F1@127.0.0.1:5432/src" $F import copy
 refuse "import with a wrong password" "could not connect to the source" "postgres://srcuser:wrong@127.0.0.1:5432/src" $F import copy
 refuse "import over an existing database" "already exists here" "$URL" $F import other
 refuse "refresh of a database Solopg did not make" "other was not created by Solopg" "$URL" $F import other --refresh --yes
@@ -91,6 +93,8 @@ rm "$X/onlysrc.control"
 refuse "import needing an extension this server lacks" "not installed on this server" "$URL" $F import lacking
 t "that refusal created nothing" [ "$(q -c "select count(*) from pg_roles where rolname='lacking'")" = 0 ]
 printf "comment = 'test'\ndefault_version = '1.0'\nrelocatable = true\n" > "$X/onlysrc.control"
+refuse "import needing an extension only an administrator may add" "not one Solopg switches on" "$URL" $F import lacking
+t "that refusal created nothing either" [ "$(q -c "select count(*) from pg_roles where rolname='lacking'")" = 0 ]
 q -d src -c "drop extension onlysrc" -c "drop extension pg_net"
 
 echo "--- 5 in the background"
@@ -120,6 +124,22 @@ t "the log says why" grep -q 'pg_dump of the source failed' <<<"$($F import-stat
 $F drop bad --yes >/dev/null
 refuse "status after the database was dropped" "no import into bad is on record" "" $F import-status bad
 q -d src -c "drop table secret"
+(umask 077; echo "postgres://srcuser:wrong@127.0.0.1:5432/src?sslmode=disable" > $J/early.url)
+: > $J/early.log
+n "a job whose source stopped answering" $F import early --yes --job
+t "that job is failed" [ "$($F import-status early | head -1)" = "state=failed" ]
+t "its log says why" grep -q 'could not connect to the source' <<<"$($F import-status early)"
+t "its stored connection string is gone" [ ! -e $J/early.url ]
+t "it created nothing" [ "$(q -c "select count(*) from pg_roles where rolname='early'")" = 0 ]
+t "clear message" grep -q 'cleared the record' <<<"$($F import-status early --clear)"
+refuse "status after clearing" "no import into early is on record" "" $F import-status early
+(umask 077; echo "$URL" > $J/twice.url)
+refuse "a start while another start is handing over" "already starting" "$URL" $F import twice --start
+rm $J/twice.url
+flock $J/bg.lock sleep 2 &
+sleep 0.5
+refuse "clearing a running import" "still running" "" $F import-status bg --clear
+wait
 
 echo "--- 6 a Supabase project"
 q -c "create role supabase_admin" -c "create role authenticated"

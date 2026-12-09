@@ -11,13 +11,7 @@ describe("SolopgCliService", () => {
     const exec = jest.fn<ExecFile>().mockResolvedValue({ stdout: "ok\n", stderr: "" });
     const output = await serviceWith(exec).run(["drop", "app; rm -rf /", "--yes"]);
     expect(output).toBe("ok\n");
-    expect(exec).toHaveBeenCalledWith("sudo", [
-      "-n",
-      "/usr/local/bin/solopg",
-      "drop",
-      "app; rm -rf /",
-      "--yes",
-    ]);
+    expect(exec).toHaveBeenCalledWith("sudo", ["-n", "/usr/local/bin/solopg", "drop", "app; rm -rf /", "--yes"], undefined);
   });
 
   it("passes input on standard input, not as an argument", async () => {

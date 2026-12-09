@@ -32,11 +32,18 @@ export function useStartImport() {
   });
 }
 
-export function useImportLog(name: string, enabled: boolean) {
+export function useDismissImport() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (name: string) => api(`/imports/${encodeURIComponent(name)}`, { method: "DELETE" }),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["imports"] }),
+  });
+}
+
+export function useImportLog(name: string) {
   return useQuery({
     queryKey: ["imports", name],
     queryFn: () => api<{ state: ImportState; log: string }>(`/imports/${encodeURIComponent(name)}`),
-    enabled,
     refetchInterval: (query) => (query.state.data?.state === "running" ? 3000 : false),
   });
 }

@@ -24,8 +24,7 @@ export class SolopgCliService {
 
   async run(args: string[], input?: string): Promise<string> {
     try {
-      const command = ["-n", "/usr/local/bin/solopg", ...args];
-      const { stdout } = await (input === undefined ? this.exec("sudo", command) : this.exec("sudo", command, input));
+      const { stdout } = await this.exec("sudo", ["-n", "/usr/local/bin/solopg", ...args], input);
       return stdout;
     } catch (error) {
       const { stdout, stderr } = error as { stdout?: string; stderr?: string };

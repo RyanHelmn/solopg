@@ -11,7 +11,7 @@ import { buildRowsSql, parseFilters } from "./rows-sql.js";
 const CREDENTIAL_TTL_MS = 5 * 60 * 1000;
 const AUTH_FAILURES = new Set(["28P01", "28000"]);
 const QUERY_ROW_CAP = 1000;
-const UNDO_BUDGET_CHARS = 1_000_000;
+const UNDO_BUDGET_CHARS = 600_000;
 const BATCH_DEADLINE_MS = 60_000;
 
 const SCHEMA_SQL = `

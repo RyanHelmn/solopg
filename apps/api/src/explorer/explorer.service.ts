@@ -39,6 +39,9 @@ left join pg_catalog.pg_attrdef d on d.adrelid = c.oid and d.adnum = a.attnum
 left join pg_catalog.pg_constraint pk on pk.conrelid = c.oid and pk.contype = 'p'
 where c.relkind in ('r', 'v', 'm', 'p', 'f')
   and n.nspname not in ('pg_catalog', 'information_schema') and n.nspname not like 'pg\\_toast%'
+  and pg_catalog.has_schema_privilege(n.oid, 'USAGE')
+  and not exists (select 1 from pg_catalog.pg_depend x
+    where x.classid = 'pg_catalog.pg_class'::pg_catalog.regclass and x.objid = c.oid and x.deptype = 'e')
 order by n.nspname, c.relname, a.attnum`;
 
 const COLUMNS_SQL = `

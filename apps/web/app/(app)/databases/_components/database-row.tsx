@@ -1,3 +1,6 @@
+import { TableIcon } from "lucide-react";
+import Link from "next/link";
+import { Button } from "@/components/ui/button";
 import type { Database } from "../types";
 import { AccessBadge } from "./access-badge";
 import { DatabaseActions } from "./database-actions";
@@ -14,7 +17,15 @@ export function DatabaseRow({ database, hasBranches, canExpose }: Props) {
         <AccessBadge exposed={database.exposed} />
         <span className="text-xs text-muted-foreground">{database.size}</span>
       </div>
-      <DatabaseActions database={database} hasBranches={hasBranches} canExpose={canExpose} />
+      <div className="flex gap-2">
+        <Button asChild size="sm">
+          <Link href={`/databases/${name}/tables`} aria-label={`Open ${name}`}>
+            <TableIcon aria-hidden />
+            Open
+          </Link>
+        </Button>
+        <DatabaseActions database={database} hasBranches={hasBranches} canExpose={canExpose} />
+      </div>
     </div>
   );
 }

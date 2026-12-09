@@ -94,6 +94,13 @@ describe("DatabaseList", () => {
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
   });
 
+  it("links every database and branch to its explorer", () => {
+    render(<DatabaseList databases={databases} canExpose />);
+    expect(screen.getByRole("link", { name: "Open shop" })).toHaveAttribute("href", "/databases/shop/tables");
+    expect(screen.getByRole("link", { name: "Open shop_staging" })).toHaveAttribute("href", "/databases/shop_staging/tables");
+    expect(screen.queryByRole("link", { name: "Open legacy" })).not.toBeInTheDocument();
+  });
+
   it("shows an empty state", () => {
     render(<DatabaseList databases={[]} canExpose />);
     expect(screen.getByText("No databases yet")).toBeInTheDocument();

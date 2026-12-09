@@ -6,7 +6,7 @@ import { UpdateNotice } from "./update-notice";
 
 export function AppShell({ email, children }: { email: string; children: ReactNode }) {
   return (
-    <div className="min-h-screen md:grid md:grid-cols-[14rem_1fr]">
+    <div className="min-h-screen md:grid md:grid-cols-[14rem_minmax(0,1fr)]">
       <aside className="flex flex-col gap-6 border-b p-4 md:sticky md:top-0 md:h-screen md:border-r md:border-b-0 md:p-5">
         <BrandLogo className="px-3" />
         <NavLinks />
@@ -18,9 +18,7 @@ export function AppShell({ email, children }: { email: string; children: ReactNo
           <SignOutButton />
         </div>
       </aside>
-      <main className="mx-auto w-full max-w-4xl px-6 py-10 md:px-10">
-        {children}
-      </main>
+      <main className="min-w-0">{children}</main>
     </div>
   );
 }

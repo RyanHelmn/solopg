@@ -84,12 +84,26 @@ t "the install schema is gone" [ "$(q -d app -c "select count(*) from pg_namespa
 t "on twice says so" grep -q 'already on' <<<"$($F extension app on vector)"
 $F extension app off vector >/dev/null
 tcp "$PW1" app app "create function public.mine() returns int language sql as 'select 1'" >/dev/null
-refuse "a fixed-schema listed extension beside the owner's functions" "already holds functions or operators of its own" $F extension app on postgis
+q -c "alter database app connection limit 7"
+PUB="already holds functions, operators or types of its own"
+refuse "a fixed-schema listed extension beside the owner's functions" "$PUB" $F extension app on postgis
 t "refused install created nothing" [ "$(q -d app -c "select count(*) from pg_extension where extname='postgis'")" = 0 ]
-tcp "$PW1" app app "drop function public.mine()" >/dev/null
+t "refused install restored the connection limit" [ "$(q -c "select datconnlimit from pg_database where datname='app'")" = 7 ]
+tcp "$PW1" app app "alter extension pg_trgm add function public.mine()" >/dev/null
+refuse "the owner's function dressed up as an extension member" "$PUB" $F extension app on postgis
+tcp "$PW1" app app "alter extension pg_trgm drop function public.mine(); drop function public.mine(); create type public.mood as enum ('ok')" >/dev/null
+refuse "a fixed-schema listed extension beside the owner's type" "$PUB" $F extension app on postgis
+tcp "$PW1" app app "drop type public.mood; create table public.keep (id int)" >/dev/null
+tcp "$PW1" app app "select pg_sleep(30)" >/dev/null 2>&1 &
+HELD=$!
+sleep 1
 $F extension app on postgis >/dev/null
-t "a fixed-schema listed extension installs into a clean public" [ "$(tcp "$PW1" app app "select public.postgis_marker()")" = 1 ]
+n "a session stayed open through a fixed-schema install" wait $HELD
+t "a fixed-schema listed extension installs beside the owner's tables" [ "$(tcp "$PW1" app app "select public.postgis_marker()")" = 1 ]
+t "the install restored the connection limit" [ "$(q -c "select datconnlimit from pg_database where datname='app'")" = 7 ]
+q -c "alter database app connection limit -1"
 $F extension app off postgis >/dev/null
+tcp "$PW1" app app "drop table public.keep" >/dev/null
 rm "$X/postgis.control"
 q -d app -c "create extension vector" >/dev/null
 rm "$X/vector.control"
@@ -151,6 +165,14 @@ q -c "alter role app createrole"
 refuse "rotate a privileged user" "is a privileged role" $F rotate app --yes
 t "refused rotate kept the password" tcp "$PW4" app app
 q -c "alter role app nocreaterole"
+q -c "grant pg_read_server_files to app"
+refuse "rotate a user that can read server files" "is a privileged role" $F rotate app --yes
+q -c "revoke pg_read_server_files from app" -c "create role progs" -c "grant pg_execute_server_program to progs" -c "create role team" -c "grant progs to team" -c "grant team to app"
+refuse "rotate a user that can run programs through a group" "is a privileged role" $F rotate app --yes
+q -c "revoke team from app" -c "create role boss superuser" -c "grant boss to app"
+refuse "rotate a member of a superuser" "is a privileged role" $F rotate app --yes
+q -c "revoke boss from app"
+t "refused rotates kept the password" tcp "$PW4" app app
 cat > /usr/local/bin/openssl <<'P'
 #!/bin/bash
 [ "$1" = enc ] && [ -e /tmp/enc_fails ] && exit 1
@@ -158,7 +180,11 @@ exec /usr/bin/openssl "$@"
 P
 chmod +x /usr/local/bin/openssl
 touch /tmp/enc_fails
+tcp "$PW4" app app "select pg_sleep(30)" >/dev/null 2>&1 &
+HELD=$!
+sleep 1
 out=$($F rotate app --yes 2>&1) && { echo "FAIL: rotate with a failing store exited 0"; exit 1; }
+n "a session survived a rotate whose store failed" wait $HELD
 t "failed store message" grep -q "could not be stored: run 'solopg rotate app' again" <<<"$out"
 n "failed store printed the URLs" grep -q 'postgres://' <<<"$out"
 rm /tmp/enc_fails

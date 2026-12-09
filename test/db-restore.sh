@@ -88,6 +88,7 @@ refuse "the whole-server restore still asks for a time" "usage: solopg restore -
 echo "--- 2 a restore in the foreground"
 out=$($F restore app --time "${OK%:*}"); echo "$out"
 t "the backup was read for this database only" grep -q -- "--db-include=app " /tmp/restores
+t "the copy has its own spool and lock folders" grep -q -- "--spool-path=/pg/solopg-restore/spool --lock-path=/pg/solopg-restore/lock" /tmp/restores
 t "the copy is never archived" grep -q -- "--archive-mode=off" /tmp/restores
 t "the copy pauses, never promotes" grep -q -- "--target-action=pause" /tmp/restores
 t "the time is passed as UTC" grep -q -- "--target=${OK%:*}:00+00" /tmp/restores

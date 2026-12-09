@@ -27,7 +27,8 @@ need_root
 cd /tmp
 JOBS=/var/lib/solopg/restore-db
 LOG=$JOBS/$DB.log
-SIDE=/pg/solopg-restore
+WORK=/pg/solopg-restore
+SIDE=$WORK/data
 if [ $MODE = status ]; then
   if [ ! -f "$LOG" ]; then echo "state=none"; exit 0; fi
   if ! flock -n "$JOBS/$DB.lock" true || { [ ! -s "$LOG" ] && [ -n "$(find "$LOG" -mmin -1)" ]; }; then echo "state=running"
@@ -41,7 +42,8 @@ if [ $MODE = job ]; then exec >"$LOG" 2>&1; fi
 OURS=0; MADE=0
 clean_side() {
   (sudo -u postgres "$B"/pg_ctl -D $SIDE stop -m immediate) >/dev/null 2>&1 || true
-  rm -rf $SIDE
+  pkill -u postgres -f -- "--pg1-path=$SIDE " || true
+  rm -rf $WORK
 }
 finish() {
   local r=$?
@@ -91,10 +93,10 @@ fi
 PORT=
 for p in $(seq 5499 5519); do [ -e "/var/run/postgresql/.s.PGSQL.$p" ] || { PORT=$p; break; }; done
 [ -n "$PORT" ] || { echo "no spare port from 5499 to 5519 for the temporary copy: nothing done"; exit 1; }
-install -d -o postgres -g postgres -m 700 $SIDE
+install -d -o postgres -g postgres -m 700 $WORK $SIDE $WORK/spool
 echo "copying the backup of $DB to a temporary folder"
-# ordering: --archive-mode=off and never promoting keep this copy from writing into the live server's backup archive
-sudo -u postgres pgbackrest --stanza="$CLUSTER" --pg1-path=$SIDE --type=time --target="$T+00" --target-action=pause --archive-mode=off --db-include="$DB" restore 7>&- 8>&- || { echo "the backups could not give back $DB: if it was made after the last backup before $T UTC, pick a later time. Nothing changed"; exit 1; }
+# ordering: --archive-mode=off and never promoting keep this copy from writing into the live server's backup archive; its own spool and lock folders because a restore empties the spool and the copy's WAL fetcher holds the archive lock, either of which stalls the live server's archive pushes
+sudo -u postgres pgbackrest --stanza="$CLUSTER" --pg1-path=$SIDE --spool-path=$WORK/spool --lock-path=$WORK/lock --type=time --target="$T+00" --target-action=pause --archive-mode=off --db-include="$DB" --log-level-console=error restore 7>&- 8>&- || { echo "the backups could not give back $DB: if it was made after the last backup before $T UTC, pick a later time. Nothing changed"; exit 1; }
 echo "replaying changes up to $T UTC"
 sudo -u postgres "$B"/pg_ctl -W -D $SIDE -o "-c port=$PORT -c listen_addresses='' -c shared_buffers=128MB -c archive_mode=off -c logging_collector=on -c log_destination=stderr -c log_directory=$SIDE -c log_filename=side.log" start >/dev/null 2>&1 7>&- 8>&- || { echo "the temporary copy did not start. Nothing changed"; exit 1; }
 S() { sudo -u postgres "$B"/psql -v ON_ERROR_STOP=1 -XAtq -p "$PORT" -d "$1" -c "set search_path = pg_catalog, pg_temp" -c "$2"; }

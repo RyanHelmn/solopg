@@ -16,11 +16,14 @@ mkdir -p /usr/pgsql/bin /root/pigsty /pg/data /pg/tmp
 stub /usr/pgsql/bin/psql <<'S'
 case "$*" in
   *txid_current*) echo txid >> /tmp/order ;;
-  *pg_is_in_recovery*) if [ -e /tmp/pg_down ]; then exit 2; fi; n=$(cat /tmp/polls 2>/dev/null || echo 0); echo $((n + 1)) > /tmp/polls; if [ "$n" -lt 1 ]; then echo t; else echo f; fi ;;
+  *pg_is_in_recovery*) if [ -e /tmp/pg_down ]; then exit 2; fi; if [ -e /tmp/busy ]; then b=$(cat /tmp/busy); echo $((b + 1)) > /tmp/busy; [ "$b" -ge 8 ] || exit 2; fi; n=$(cat /tmp/polls 2>/dev/null || echo 0); echo $((n + 1)) > /tmp/polls; if [ "$n" -lt 1 ]; then echo t; else echo f; fi ;;
 esac
 S
 stub /usr/pgsql/bin/pg_ctl <<'S'
 [ ! -e /tmp/pg_down ] || exit 3
+S
+stub /usr/pgsql/bin/pg_controldata <<'S'
+if [ -e /tmp/promoted ]; then echo "Database cluster state:               in production"; else echo "Database cluster state:               in archive recovery"; fi
 S
 stub /usr/local/bin/sleep <<'S'
 :
@@ -37,7 +40,7 @@ echo "rules $*" >> /tmp/order
 S
 NOW=$(date +%s)
 info() { printf '[{"name":"pg-meta","backup":[{"error":true,"timestamp":{"start":1,"stop":2}},\n{"error":false,"timestamp":{"start":%s,"stop":%s}},{"error":false,"timestamp":{"start":%s,"stop":%s}}]}]\n' $((NOW - 7300)) $((NOW - 7200)) $((NOW - 600)) $((NOW - 500)) > /tmp/info; }
-fresh() { rm -f .calls /tmp/order /tmp/polls /tmp/pg_down /tmp/check_fail /tmp/job_running .fail_* /var/lib/solopg/restore.log; rm -rf /pg/data-backup; touch /pg/tmp/recovery.log; info; }
+fresh() { rm -f .calls /tmp/order /tmp/polls /tmp/pg_down /tmp/busy /tmp/promoted /tmp/check_fail /tmp/job_running .fail_* /var/lib/solopg/restore.log; rm -rf /pg/data-backup; touch /pg/tmp/recovery.log; info; }
 fresh
 printf 'PIGSTY_HOME=/root/pigsty\nCLUSTER=pg-meta\nPRIVATE_HOST=10.0.0.2\nPUBLIC_HOST=\nPG_PORT=5432\nPOOLER_PORT=6432\n' > /etc/solopg.conf
 F=/src/bin/solopg
@@ -86,6 +89,8 @@ t "says where the old data is" grep -q "/pg/data-backup: delete it when" <<<"$ou
 t "suggests a backup" grep -q "solopg backup now" <<<"$out"
 t "log is root-only" [ "$(stat -c '%a' /var/lib/solopg)" = 700 ]
 
+fresh; echo 0 > /tmp/busy
+t "refused connections while PostgreSQL is still running are waited out" grep -q "^restored:" <<<"$($F restore --time "$OK" --yes)"
 echo "--- 3 failures"
 fresh; touch .fail_up
 out=$($F restore --time "$OK" --yes || true)
@@ -112,6 +117,21 @@ out=$($F restore --time "$OK" --yes || true)
 t "PostgreSQL stopping short of the target is caught" grep -q "PostgreSQL stopped before it reached" <<<"$out"
 t "and says how to put the moved data back" grep -qF "mv /pg/data-backup /pg/data && (cd /root/pigsty && ./pgsql-pitr.yml -l pg-meta -t up -e '{\"pg_pitr\":{}}')" <<<"$out"
 t "Patroni is not started on half-replayed data" [ "$(wc -l < .calls)" = 1 ]
-rm -rf /pg/data-backup; rm -f .calls
+fresh
+stub pgsql-pitr.yml <<'S'
+echo "$*" >> .calls; mv /pg/data /pg/data-backup; mkdir /pg/data; kill -TERM $PPID
+S
+out=$($F restore --time "$OK" --yes || true)
+t "an interrupted restore says so" grep -q "the restore was interrupted" <<<"$out"
+t "and offers the old data while the copy is not promoted" grep -q "To put it back" <<<"$out"
+t "nothing more is run after the interrupt" [ "$(wc -l < .calls)" = 1 ]
+fresh; touch /tmp/promoted
+out=$($F restore --time "$OK" --yes || true)
+n "the old data is offered once the copy has been promoted" grep -q "To put it back" <<<"$out"
+t "it says the data is already restored" grep -q "is already back to $OK UTC" <<<"$out"
+fresh
+stub pgsql-pitr.yml <<'S'
+exit 1
+S
 t "a failure with --discard says the old data may be gone" grep -q "may already be overwritten" <<<"$($F restore --time "$OK" --discard --yes || true)"
 echo "ALL PASSED"

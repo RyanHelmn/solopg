@@ -52,8 +52,13 @@ if ! (cd /tmp && P -c "select txid_current()" && sudo -u postgres pgbackrest --s
 fi
 failed() {
   echo "$1 (log: $LOG)"
+  trap '' INT TERM
   local moved=0
   if [ -n "$LIVE" ] && [ "$(stat -c %i $D-backup 2>/dev/null || true)" = "$LIVE" ]; then moved=1; fi
+  if [ $PROMOTED = 0 ] && [ $moved = 1 ]; then
+    (cd /tmp && sudo -u postgres "$B"/pg_ctl -D $D stop -m immediate) >/dev/null 2>&1 || true
+    if grep -q 'in production' <<<"$(cd /tmp && sudo -u postgres env LC_ALL=C "$B"/pg_controldata $D 2>/dev/null)"; then PROMOTED=1; fi
+  fi
   # ordering: once the restored copy is promoted the archive holds its new timeline, and the old data put back would write over that history
   if [ $PROMOTED = 1 ]; then
     echo "the data in $D is already back to $T UTC. To bring PostgreSQL up on it: (cd $PIGSTY_HOME && ./pgsql-pitr.yml -l $CLUSTER -t up -e '{\"pg_pitr\":{}}' && ./pgsql.yml -l $CLUSTER -t pg_hba,pg_reload)"

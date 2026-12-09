@@ -68,7 +68,10 @@ case "$cmd" in
   update-start)
     [ "$(id -u)" = 0 ] || { echo "run as root"; exit 1; }
     systemd-run --quiet --collect --unit=solopg-update --setenv=HOME=/root --setenv=PATH="$PATH" /usr/local/bin/solopg update ;;
-  update)  exec bash -c 'curl -fsSL https://raw.githubusercontent.com/RyanHelmn/solopg/main/install.sh | bash' ;;
+  update)
+    TAG=$(curl -fsSL https://api.github.com/repos/RyanHelmn/solopg/releases/latest 2>/dev/null | sed -n 's/.*"tag_name": *"\([A-Za-z0-9._-]*\)".*/\1/p' | head -1 || true)
+    if [ -n "$TAG" ] && [ "$TAG" = "$(cat "$ROOT/../VERSION" 2>/dev/null)" ]; then echo "already on the latest version ($TAG): nothing changed"; exit 0; fi
+    exec bash -c "curl -fsSL https://raw.githubusercontent.com/RyanHelmn/solopg/${TAG:-main}/install.sh | bash" ;;
   branch)  run db-branch "$@" ;;
   expose)   run db-expose "${1:-}" ;;
   unexpose) run db-expose "${1:-}" --off ;;

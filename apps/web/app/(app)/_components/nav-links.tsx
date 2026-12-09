@@ -1,6 +1,6 @@
 "use client";
 
-import { ActivityIcon, DatabaseIcon, SettingsIcon } from "lucide-react";
+import { ActivityIcon, DatabaseBackupIcon, DatabaseIcon, SettingsIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
@@ -8,6 +8,7 @@ import { cn } from "@/lib/utils";
 const links = [
   { href: "/", label: "Databases", icon: DatabaseIcon },
   { href: "/status", label: "Status", icon: ActivityIcon },
+  { href: "/backups", label: "Backups", icon: DatabaseBackupIcon },
   { href: "/settings", label: "Settings", icon: SettingsIcon },
 ];
 

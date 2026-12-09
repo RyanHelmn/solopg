@@ -31,6 +31,10 @@ echo "$*" >> .calls; echo "playbook $4" >> /tmp/order
 [ -e /pg/tmp/recovery.log ] && echo stale >> .calls
 [ ! -e ".fail_$4" ]
 S
+stub pgsql.yml <<'S'
+echo "rules $*" >> /tmp/order
+[ ! -e .fail_rules ]
+S
 NOW=$(date +%s)
 info() { printf '[{"name":"pg-meta","backup":[{"error":true,"timestamp":{"start":1,"stop":2}},\n{"error":false,"timestamp":{"start":%s,"stop":%s}},{"error":false,"timestamp":{"start":%s,"stop":%s}}]}]\n' $((NOW - 7300)) $((NOW - 7200)) $((NOW - 600)) $((NOW - 500)) > /tmp/info; }
 fresh() { rm -f .calls /tmp/order /tmp/polls /tmp/pg_down /tmp/check_fail /tmp/job_running .fail_* /var/lib/solopg/restore.log; rm -rf /pg/data-backup; touch /pg/tmp/recovery.log; info; }
@@ -75,7 +79,7 @@ rm /usr/local/bin/df; fresh
 out=$($F restore --time "${OK%:*}" --yes)
 t "seconds filled in, UTC, promote, current data kept" grep -qxF -- "-l pg-meta -t down,pitr -e {\"pg_pitr\":{\"time\":\"${OK%:*}:00+00\",\"action\":\"promote\",\"backup\":true}}" .calls
 t "second half after the promotion" [ "$(sed -n 2p .calls | cut -d' ' -f1-4)" = "-l pg-meta -t up" ]
-t "a commit and an archive check before PostgreSQL stops, the wait between the halves" [ "$(tr '\n' ' ' < /tmp/order)" = "txid check playbook down,pitr playbook up " ]
+t "a commit and an archive check before PostgreSQL stops, the two halves, then the access rules" [ "$(tr '\n' ' ' < /tmp/order)" = "txid check playbook down,pitr playbook up rules -l pg-meta -t pg_hba,pg_reload " ]
 n "the old recovery log was left for Pigsty to match" grep -q stale .calls
 t "waited while still replaying" [ "$(cat /tmp/polls)" -ge 2 ]
 t "says where the old data is" grep -q "/pg/data-backup: delete it when" <<<"$out"
@@ -83,6 +87,10 @@ t "suggests a backup" grep -q "solopg backup now" <<<"$out"
 t "log is root-only" [ "$(stat -c '%a' /var/lib/solopg)" = 700 ]
 
 echo "--- 3 failures"
+fresh; touch .fail_rules
+out=$($F restore --time "$OK" --yes || true)
+t "access rules that cannot be re-applied are reported" grep -q "access rules could not be re-applied" <<<"$out"
+n "and the restore is called a success" grep -q "^restored:" <<<"$out"
 fresh; touch /tmp/check_fail
 t "a server that is down is still restored" grep -q "could not archive the latest changes" <<<"$($F restore --time "$OK" --yes)"
 fresh; touch .fail_down,pitr; mkdir /pg/data-backup

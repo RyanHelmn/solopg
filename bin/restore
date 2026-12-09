@@ -86,6 +86,8 @@ until [ "$(recovering)" = f ]; do
   [ $N -lt 60 ] || failed "the data was restored but PostgreSQL is not accepting writes yet: check 'sudo -u postgres patronictl -c /etc/patroni/patroni.yml list'"
   sleep 2
 done
+# ordering: pg_hba.conf is in the data folder, so it came back as it was when the backup was taken; put back the rules pigsty.yml holds now
+./pgsql.yml -l "$CLUSTER" -t pg_hba,pg_reload >> $LOG 2>&1 9>&- || { echo "the data is restored to $T UTC and PostgreSQL is running, but the access rules could not be re-applied, so some apps may be refused: run (cd $PIGSTY_HOME && ./pgsql.yml -l $CLUSTER -t pg_hba,pg_reload) (log: $LOG)"; exit 1; }
 echo "restored: every database is back to how it was at $T UTC and PostgreSQL is running"
 [ $DISCARD = 1 ] || echo "the data from before the restore is in $D-backup: delete it when you are sure you do not need it (rm -rf $D-backup)"
 echo "run 'solopg backup now' to take a fresh full backup"

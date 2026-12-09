@@ -18,3 +18,11 @@ export function useStartUpdate() {
     onSuccess: () => client.setQueryData<Update>(["update"], (data) => data && { ...data, updating: true }),
   });
 }
+
+export function useCheckUpdate() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => api<Update>("/update/check", { method: "POST" }),
+    onSuccess: (data) => client.setQueryData<Update>(["update"], data),
+  });
+}

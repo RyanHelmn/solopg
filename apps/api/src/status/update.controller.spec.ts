@@ -44,6 +44,21 @@ describe("update routes", () => {
     expect(res.body.available).toBe(false);
   });
 
+  it("POST /update/check asks GitHub again inside the hour", async () => {
+    cli.run.mockResolvedValue("version=v0.1.0\nupdating=no\n");
+    fetchLatest.mockResolvedValueOnce("v0.1.0").mockResolvedValueOnce("v0.2.0");
+    await request(app.getHttpServer()).get("/update").expect(200);
+    const res = await request(app.getHttpServer()).post("/update/check").expect(200);
+    expect(res.body).toEqual({ installed: "v0.1.0", latest: "v0.2.0", available: true, updating: false });
+  });
+
+  it("POST /update/check says so when GitHub cannot be reached", async () => {
+    cli.run.mockResolvedValue("version=v0.1.0\nupdating=no\n");
+    fetchLatest.mockRejectedValue(new Error("offline"));
+    const res = await request(app.getHttpServer()).post("/update/check").expect(503);
+    expect(res.body.message).toBe("Could not reach GitHub to check for a new release.");
+  });
+
   it("POST /update starts the update", async () => {
     cli.run.mockResolvedValue("");
     await request(app.getHttpServer()).post("/update").expect(204);

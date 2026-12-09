@@ -1,4 +1,4 @@
-import { Injectable } from "@nestjs/common";
+import { Injectable, ServiceUnavailableException } from "@nestjs/common";
 import { SolopgCliService } from "../cli/solopg-cli.service.js";
 
 const RELEASE = "https://api.github.com/repos/RyanHelmn/solopg/releases/latest";
@@ -16,11 +16,14 @@ export class UpdateService {
     return typeof tag === "string" && /^[A-Za-z0-9._-]+$/.test(tag) ? tag : "";
   };
 
-  async get(): Promise<{ installed: string; latest: string; available: boolean; updating: boolean }> {
+  async get(fresh = false): Promise<{ installed: string; latest: string; available: boolean; updating: boolean }> {
     const output = await this.cli.run(["version"]);
     const installed = /^version=(.*)$/m.exec(output)?.[1] ?? "";
-    if (Date.now() - this.checkedAt > 3_600_000) {
-      this.latest = await this.fetchLatest().catch(() => this.latest);
+    if (fresh || Date.now() - this.checkedAt > 3_600_000) {
+      this.latest = await this.fetchLatest().catch(() => {
+        if (fresh) throw new ServiceUnavailableException("Could not reach GitHub to check for a new release.");
+        return this.latest;
+      });
       this.checkedAt = Date.now();
     }
     return {

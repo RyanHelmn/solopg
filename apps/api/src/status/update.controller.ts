@@ -10,6 +10,12 @@ export class UpdateController {
     return this.update.get();
   }
 
+  @Post("check")
+  @HttpCode(200)
+  check() {
+    return this.update.get(true);
+  }
+
   @Post()
   @HttpCode(204)
   start() {

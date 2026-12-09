@@ -41,23 +41,30 @@ elif [ -d $D-backup ]; then echo "The current data is first moved to $D-backup, 
 else echo "The current data is first moved to $D-backup."; fi
 if [ $YES = 0 ]; then
   ( : </dev/tty ) 2>/dev/null || { echo "no terminal to confirm on: nothing done, re-run with --yes"; exit 1; }
-  read -rp "type $CLUSTER to restore: " A </dev/tty
+  read -rp "type $CLUSTER to restore: " A </dev/tty || A=
   [ "$A" = "$CLUSTER" ] || { echo "not confirmed: nothing done"; exit 1; }
 fi
 install -d -m 700 /var/lib/solopg
-: > $LOG
+(umask 077; : > $LOG)
 # ordering: recovery stops with an error unless a commit later than the target time is in the archive, so make one and have 'check' archive it before PostgreSQL is stopped
-if ! { P -c "select txid_current()" && (cd /tmp && sudo -u postgres pgbackrest --stanza="$CLUSTER" check); } >> $LOG 2>&1; then
+if ! (cd /tmp && P -c "select txid_current()" && sudo -u postgres pgbackrest --stanza="$CLUSTER" check) >> $LOG 2>&1; then
   echo "could not archive the latest changes (is PostgreSQL down?): carrying on, but a time in the last few minutes may not be reachable"
 fi
 failed() {
   echo "$1 (log: $LOG)"
-  if [ $DISCARD = 0 ] && [ -d $D-backup ]; then
+  if [ -n "$LIVE" ] && [ "$(stat -c %i $D-backup 2>/dev/null || true)" = "$LIVE" ]; then
     echo "the data from before the restore is in $D-backup. To put it back:"
-    echo "  systemctl stop patroni; sudo -u postgres $B/pg_ctl -D $D stop -m immediate; mv $D $D-failed && mv $D-backup $D && systemctl start patroni && sudo -u postgres patronictl -c /etc/patroni/patroni.yml resume $CLUSTER"
+    echo "  systemctl stop patroni; sudo -u postgres $B/pg_ctl -D $D stop -m immediate; mv $D $D-failed-$(date +%s); mv $D-backup $D && (cd $PIGSTY_HOME && ./pgsql-pitr.yml -l $CLUSTER -t up -e '{\"pg_pitr\":{}}')"
+    echo "then run 'solopg backup now'"
+  elif [ $DISCARD = 1 ]; then
+    echo "PostgreSQL may be stopped, and with --discard the data from before may already be overwritten: run the restore again, with an earlier time if this one could not be reached"
+  else
+    echo "the data in $D was not moved. If PostgreSQL is stopped, start it with: (cd $PIGSTY_HOME && ./pgsql-pitr.yml -l $CLUSTER -t up -e '{\"pg_pitr\":{}}')"
   fi
   exit 1
 }
+LIVE=$(stat -c %i $D 2>/dev/null || true)
+trap 'failed "the restore was interrupted"' INT TERM
 pitr() { ./pgsql-pitr.yml -l "$CLUSTER" -t "$1" -e "{\"pg_pitr\":{\"time\":\"$T+00\",\"action\":\"promote\",\"backup\":$([ $DISCARD = 1 ] && echo false || echo true)}}" >> $LOG 2>&1 9>&-; }
 recovering() { (cd /tmp && P -c "select pg_is_in_recovery()" 2>/dev/null); }
 echo "restoring to $T UTC: stopping PostgreSQL and copying the backup back"
@@ -68,8 +75,8 @@ echo "replaying changes up to $T UTC"
 # ordering: Pigsty hands over to Patroni as soon as recovery is consistent, which would replay past the target time; wait for the promotion first
 MISS=0
 until [ "$(recovering)" = f ]; do
-  if [ -z "$(recovering)" ]; then MISS=$((MISS + 1)); else MISS=0; fi
-  [ $MISS -lt 5 ] || { tail -n 15 /pg/tmp/recovery.log 2>/dev/null || true; failed "PostgreSQL stopped before it reached $T UTC"; }
+  if [ -z "$(recovering)" ] && ! (cd /tmp && sudo -u postgres "$B"/pg_ctl -D $D status) >/dev/null 2>&1; then MISS=$((MISS + 1)); else MISS=0; fi
+  [ $MISS -lt 3 ] || { (cd /tmp && sudo -u postgres tail -n 15 /pg/tmp/recovery.log 2>/dev/null) || true; failed "PostgreSQL stopped before it reached $T UTC"; }
   sleep 2
 done
 pitr up || { tail -n 25 $LOG; failed "the data was restored but PostgreSQL did not come back under Patroni"; }

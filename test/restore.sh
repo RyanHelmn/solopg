@@ -19,6 +19,9 @@ case "$*" in
   *pg_is_in_recovery*) if [ -e /tmp/pg_down ]; then exit 2; fi; n=$(cat /tmp/polls 2>/dev/null || echo 0); echo $((n + 1)) > /tmp/polls; if [ "$n" -lt 1 ]; then echo t; else echo f; fi ;;
 esac
 S
+stub /usr/pgsql/bin/pg_ctl <<'S'
+[ ! -e /tmp/pg_down ] || exit 3
+S
 stub /usr/local/bin/sleep <<'S'
 :
 S
@@ -85,14 +88,18 @@ t "a server that is down is still restored" grep -q "could not archive the lates
 fresh; touch .fail_down,pitr; mkdir /pg/data-backup
 out=$($F restore --time "$OK" --yes || true)
 t "a failed copy says so" grep -q "the restore failed" <<<"$out"
-t "and says how to put the data back" grep -q "mv /pg/data /pg/data-failed && mv /pg/data-backup /pg/data" <<<"$out"
+t "an older copy is not offered as the data from before" grep -q "the data in /pg/data was not moved" <<<"$out"
+n "the put-it-back steps are printed for an older copy" grep -q "To put it back" <<<"$out"
 t "the second half is not run" [ "$(wc -l < .calls)" = 1 ]
 n "a failed restore exits 0" $F restore --time "$OK" --yes
 fresh
 stub pgsql-pitr.yml <<'S'
-echo "$*" >> .calls; [ "$4" != down,pitr ] || touch /tmp/pg_down
+echo "$*" >> .calls; [ "$4" != down,pitr ] || { touch /tmp/pg_down; [[ "$*" != *'"backup":true'* ]] || { mv /pg/data /pg/data-backup; mkdir /pg/data; }; }
 S
 out=$($F restore --time "$OK" --yes || true)
 t "PostgreSQL stopping short of the target is caught" grep -q "PostgreSQL stopped before it reached" <<<"$out"
+t "and says how to put the moved data back" grep -qF "mv /pg/data-backup /pg/data && (cd /root/pigsty && ./pgsql-pitr.yml -l pg-meta -t up -e '{\"pg_pitr\":{}}')" <<<"$out"
 t "Patroni is not started on half-replayed data" [ "$(wc -l < .calls)" = 1 ]
+rm -rf /pg/data-backup; rm -f .calls
+t "a failure with --discard says the old data may be gone" grep -q "may already be overwritten" <<<"$($F restore --time "$OK" --discard --yes || true)"
 echo "ALL PASSED"

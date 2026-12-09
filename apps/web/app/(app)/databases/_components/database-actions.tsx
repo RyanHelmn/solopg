@@ -1,6 +1,6 @@
 "use client";
 
-import { EllipsisIcon, GitBranchIcon, GlobeIcon, KeyRoundIcon, LockIcon, RefreshCwIcon, Trash2Icon } from "lucide-react";
+import { EllipsisIcon, GitBranchIcon, GlobeIcon, KeyRoundIcon, LockIcon, RefreshCwIcon, RotateCwIcon, Trash2Icon } from "lucide-react";
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
@@ -17,9 +17,10 @@ import { DeleteDatabaseDialog } from "./delete-database-dialog";
 import { ExposeDialog } from "./expose-dialog";
 import { NewBranchDialog } from "./new-branch-dialog";
 import { RefreshBranchDialog } from "./refresh-branch-dialog";
+import { RotatePasswordDialog } from "./rotate-password-dialog";
 import { UrlsDialog } from "./urls-dialog";
 
-type Action = "urls" | "branch" | "expose" | "refresh" | "delete";
+type Action = "urls" | "branch" | "expose" | "refresh" | "rotate" | "delete";
 
 type Props = { database: Database; hasBranches: boolean; canExpose: boolean };
 
@@ -70,6 +71,10 @@ export function DatabaseActions({ database, hasBranches, canExpose }: Props) {
               {exposeBlocked && <span className="text-xs">Set a public hostname in Settings first</span>}
             </span>
           </DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => (queued.current = "rotate")}>
+            <RotateCwIcon aria-hidden />
+            Rotate password
+          </DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem
             destructive
@@ -108,6 +113,7 @@ export function DatabaseActions({ database, hasBranches, canExpose }: Props) {
       )}
       {active === "refresh" && parent !== null && <RefreshBranchDialog name={name} parent={parent} onClose={close} />}
       {active === "expose" && <ExposeDialog name={name} exposed={exposed} onClose={close} />}
+      {active === "rotate" && <RotatePasswordDialog name={name} exposed={exposed} onClose={close} />}
       {active === "delete" && <DeleteDatabaseDialog name={name} onClose={close} />}
     </div>
   );

@@ -8,7 +8,8 @@ import { DatabaseSwitcher } from "./database-switcher";
 import { ExplorerTabs, type ExplorerTab } from "./explorer-tabs";
 
 export function ExplorerHeader({ current, databases }: { current: Database; databases: Database[] }) {
-  const tab: ExplorerTab = usePathname().endsWith("/sql") ? "sql" : "tables";
+  const pathname = usePathname();
+  const tab: ExplorerTab = pathname.endsWith("/sql") ? "sql" : pathname.endsWith("/overview") ? "overview" : "tables";
   return (
     <header className="flex h-11 shrink-0 items-center gap-2 border-b px-4">
       <Link

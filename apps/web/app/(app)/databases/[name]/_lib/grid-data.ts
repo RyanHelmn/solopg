@@ -1,32 +1,49 @@
-import { existingRowId, newRowId, type Staged } from "./staged";
+import { keyColumns, keyOf, newRowId, rowId, type Key, type Staged } from "./staged";
 import type { Cell, Column, RowsPage, SchemaTable } from "./types";
 
 export type RowMeta = { id: string; kind: "existing" | "new" | "deleted"; dirty: boolean[] };
 
-export type GridData = { columns: Column[]; rows: Cell[][]; meta: RowMeta[]; nullable: boolean[]; indexes: number[] };
+export type GridData = {
+  columns: Column[];
+  rows: Cell[][];
+  meta: RowMeta[];
+  keys: (Key | null)[];
+  originals: Cell[][];
+  nullable: boolean[];
+};
 
 export function gridData(page: RowsPage, table: SchemaTable, staged: Staged, hidden: string[]): GridData {
-  const deleted = new Set(staged.deleted);
-  const all = page.columns.map((_, col) => col);
+  const names = keyColumns(table);
+  const columnNames = page.columns.map((column) => column.name);
+  const shown = columnNames.map((_, col) => col).filter((col) => !hidden.includes(columnNames[col]));
   const created = staged.inserts.map((row) => ({
-    cells: all.map((col) => row.values[col] ?? null),
-    meta: { id: newRowId(row.id), kind: "new" as const, dirty: all.map((col) => col in row.values) },
+    cells: columnNames.map((name) => row.values[name] ?? null),
+    meta: { id: newRowId(row.id), kind: "new" as const, dirty: columnNames.map((name) => name in row.values) },
+    key: null,
+    original: [] as Cell[],
   }));
-  const existing = page.rows.map((row, index) => ({
-    cells: row.map((value, col) => (col in (staged.edits[index] ?? {}) ? staged.edits[index][col] : value)),
-    meta: {
-      id: existingRowId(index),
-      kind: deleted.has(index) ? ("deleted" as const) : ("existing" as const),
-      dirty: all.map((col) => col in (staged.edits[index] ?? {})),
-    },
-  }));
-  const indexes = all.filter((col) => !hidden.includes(page.columns[col].name));
+  const existing = page.rows.map((row) => {
+    const key = keyOf(names, page.columns, row);
+    const id = rowId(names, key);
+    const set = staged.edits[id]?.set ?? {};
+    return {
+      cells: row.map((value, col) => (columnNames[col] in set ? set[columnNames[col]] : value)),
+      meta: {
+        id,
+        kind: id in staged.deleted ? ("deleted" as const) : ("existing" as const),
+        dirty: columnNames.map((name) => name in set),
+      },
+      key,
+      original: row,
+    };
+  });
   const combined = [...created, ...existing];
   return {
-    columns: indexes.map((col) => page.columns[col]),
-    rows: combined.map((row) => indexes.map((col) => row.cells[col])),
-    meta: combined.map(({ meta }) => ({ ...meta, dirty: indexes.map((col) => meta.dirty[col]) })),
-    nullable: indexes.map((col) => table.columns.find((column) => column.name === page.columns[col].name)?.nullable ?? false),
-    indexes,
+    columns: shown.map((col) => page.columns[col]),
+    rows: combined.map((row) => shown.map((col) => row.cells[col])),
+    meta: combined.map(({ meta }) => ({ ...meta, dirty: shown.map((col) => meta.dirty[col]) })),
+    keys: combined.map((row) => row.key),
+    originals: combined.map((row) => shown.map((col) => row.original[col] ?? null)),
+    nullable: shown.map((col) => table.columns.find((column) => column.name === columnNames[col])?.nullable ?? false),
   };
 }

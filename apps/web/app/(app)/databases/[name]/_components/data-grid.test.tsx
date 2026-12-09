@@ -1,9 +1,15 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { GridEdit } from "../_lib/grid";
 import type { Cell, Column } from "../_lib/types";
 import { DataGrid } from "./data-grid";
+
+vi.mock("./json-editor", () => ({
+  JsonEditor: ({ value, readOnly, ariaLabel, onChange }: { value: string; readOnly: boolean; ariaLabel: string; onChange?: (text: string) => void }) => (
+    <textarea aria-label={ariaLabel} readOnly={readOnly} value={value} onChange={(event) => onChange?.(event.target.value)} className="font-mono" />
+  ),
+}));
 
 const columns: Column[] = [
   { name: "id", type: "integer" },
@@ -34,6 +40,12 @@ beforeEach(() => {
 
 afterEach(() => vi.restoreAllMocks());
 
+function mockTruncation() {
+  vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(function (this: HTMLElement) {
+    return (this.textContent?.length ?? 0) > 50 ? 1000 : 0;
+  });
+}
+
 it("shows headers with their types and NULL cells, and no gutter when read-only", async () => {
   render(<DataGrid columns={columns} rows={rows} ariaLabel="Rows" />);
   expect(screen.getByRole("columnheader", { name: /id/ })).toHaveTextContent("integer");
@@ -52,7 +64,8 @@ it("sorts from the header and marks the sorted column", async () => {
   expect(onSort).toHaveBeenCalledWith("id");
 });
 
-it("selects a cell with one click and offers the full value only for JSON or long values", async () => {
+it("selects a cell with one click and offers the full value only for JSON or truncated values", async () => {
+  mockTruncation();
   render(<DataGrid columns={columns} rows={[["1", "Ada", '{"a":1}'], ["2", "x".repeat(80), null]]} ariaLabel="Rows" />);
   await userEvent.click(await screen.findByText("Ada"));
   expect(screen.getByRole("gridcell", { name: "Ada" })).toHaveAttribute("aria-selected", "true");
@@ -68,16 +81,18 @@ it("opens a popover with pretty-printed JSON in mono and closes it with Escape",
   await userEvent.click(await screen.findByText('{"a":1,"b":[2]}'));
   await userEvent.click(screen.getByRole("button", { name: "Expand value of meta" }));
   const value = await screen.findByLabelText("Value of meta");
-  expect(value.textContent).toBe(JSON.stringify({ a: 1, b: [2] }, null, 2));
+  expect(value).toHaveValue(JSON.stringify({ a: 1, b: [2] }, null, 2));
   expect(value).toHaveClass("font-mono");
   expect(screen.getByRole("button", { name: /Copy/ })).toBeInTheDocument();
-  expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  expect(value).toHaveAttribute("readonly");
+  expect(screen.queryByRole("button", { name: "Apply" })).not.toBeInTheDocument();
   await userEvent.keyboard("{Escape}");
   expect(screen.queryByLabelText("Value of meta")).not.toBeInTheDocument();
   expect(screen.getByRole("grid", { name: "Rows" })).toHaveFocus();
 });
 
 it("shows long text in the sans font", async () => {
+  mockTruncation();
   const long = "word ".repeat(40).trim();
   render(<DataGrid columns={columns} rows={[["1", long, null]]} ariaLabel="Rows" />);
   await userEvent.click(await screen.findByText(long));
@@ -135,7 +150,7 @@ it("shows JSON text without altering numbers", async () => {
   render(<DataGrid columns={columns} rows={[["1", "x", '{"id": 12345678901234567890, "p": 1.10}']]} ariaLabel="Rows" />);
   await userEvent.click(await screen.findByText(/12345678901234567890/));
   await userEvent.click(screen.getByRole("button", { name: "Expand value of meta" }));
-  expect((await screen.findByLabelText("Value of meta")).textContent).toBe('{\n  "id": 12345678901234567890,\n  "p": 1.10\n}');
+  expect(await screen.findByLabelText("Value of meta")).toHaveValue('{\n  "id": 12345678901234567890,\n  "p": 1.10\n}');
 });
 
 it("shows a checkbox column when editable and ticks rows from it", async () => {
@@ -253,4 +268,155 @@ it("leaves the value alone when the popover is cancelled", async () => {
   await userEvent.type(await screen.findByRole("textbox", { name: "Value of meta" }), "x");
   await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
   expect(edit.onCommit).not.toHaveBeenCalled();
+});
+
+it("opens the popover editor for a jsonb cell on double-click, not an inline input", async () => {
+  const edit = editing();
+  render(<DataGrid columns={columns} rows={rows} edit={edit} ariaLabel="Rows" />);
+  await userEvent.dblClick(await screen.findByText('{"a":1,"b":[2]}'));
+  expect(await screen.findByRole("textbox", { name: "Value of meta" })).toBeInTheDocument();
+  expect(screen.queryByRole("textbox", { name: "Edit meta" })).not.toBeInTheDocument();
+});
+
+it("blocks Apply on invalid JSON and says why, then formats and applies valid JSON", async () => {
+  const edit = editing();
+  render(<DataGrid columns={columns} rows={rows} edit={edit} ariaLabel="Rows" />);
+  await userEvent.dblClick(await screen.findByText('{"a":1,"b":[2]}'));
+  const area = await screen.findByRole("textbox", { name: "Value of meta" });
+  await userEvent.clear(area);
+  await userEvent.type(area, "[[1,");
+  expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
+  expect(document.querySelector("p.text-destructive")).toHaveTextContent(/JSON|Unexpected|end/i);
+  await userEvent.clear(area);
+  await userEvent.type(area, '{{"a":1}');
+  expect(screen.getByRole("button", { name: "Apply" })).toBeEnabled();
+  await userEvent.click(screen.getByRole("button", { name: "Format" }));
+  expect(area).toHaveValue('{\n  "a": 1\n}');
+  await userEvent.click(screen.getByRole("button", { name: "Apply" }));
+  expect(edit.onCommit).toHaveBeenCalledWith(0, 2, '{\n  "a": 1\n}');
+});
+
+it("stages nothing when the popover editor is cancelled or closed with Escape", async () => {
+  const edit = editing();
+  render(<DataGrid columns={columns} rows={rows} edit={edit} ariaLabel="Rows" />);
+  await userEvent.dblClick(await screen.findByText('{"a":1,"b":[2]}'));
+  await userEvent.type(await screen.findByRole("textbox", { name: "Value of meta" }), "x");
+  await userEvent.keyboard("{Escape}");
+  expect(screen.queryByRole("textbox", { name: "Value of meta" })).not.toBeInTheDocument();
+  await userEvent.dblClick(screen.getByText('{"a":1,"b":[2]}'));
+  await userEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+  expect(edit.onCommit).not.toHaveBeenCalled();
+});
+
+it("does not stage an untouched JSON value on Apply", async () => {
+  const edit = editing();
+  render(<DataGrid columns={columns} rows={rows} edit={edit} ariaLabel="Rows" />);
+  await userEvent.dblClick(await screen.findByText('{"a":1,"b":[2]}'));
+  await userEvent.click(await screen.findByRole("button", { name: "Apply" }));
+  expect(edit.onCommit).not.toHaveBeenCalled();
+});
+
+it("sets NULL from the popover editor", async () => {
+  const edit = editing();
+  render(<DataGrid columns={columns} rows={rows} edit={edit} ariaLabel="Rows" />);
+  await userEvent.dblClick(await screen.findByText('{"a":1,"b":[2]}'));
+  await userEvent.click(await screen.findByRole("button", { name: "NULL" }));
+  await userEvent.click(screen.getByRole("button", { name: "Apply" }));
+  expect(edit.onCommit).toHaveBeenCalledWith(0, 2, null);
+});
+
+it("opens a textarea editor for multi-line text and keeps its newlines", async () => {
+  const edit = editing();
+  render(<DataGrid columns={columns} rows={[["1", "line one\nline two", null]]} edit={editing({ ...edit, meta: edit.meta.slice(0, 1) })} ariaLabel="Rows" />);
+  await userEvent.dblClick(await screen.findByText(/line one/));
+  const area = await screen.findByRole("textbox", { name: "Value of name" });
+  expect(area.tagName).toBe("TEXTAREA");
+  expect(area).toHaveValue("line one\nline two");
+  expect(area).not.toHaveClass("font-mono");
+  await userEvent.type(area, "!");
+  await userEvent.keyboard("{Control>}{Enter}{/Control}");
+  expect(edit.onCommit).toHaveBeenCalledWith(0, 1, "line one\nline two!");
+});
+
+it("opens the popover instead of an inline input for text too long for the cell", async () => {
+  mockTruncation();
+  const edit = editing();
+  const long = "word ".repeat(40).trim();
+  render(<DataGrid columns={columns} rows={[["1", long, null]]} edit={editing({ ...edit, meta: edit.meta.slice(0, 1) })} ariaLabel="Rows" />);
+  await userEvent.click(await screen.findByText(long));
+  await userEvent.keyboard("{Enter}");
+  expect(screen.queryByRole("textbox", { name: "Edit name" })).not.toBeInTheDocument();
+  expect(await screen.findByRole("textbox", { name: "Value of name" })).toHaveValue(long);
+});
+
+it("opens the popover without replacing the value when typing on a JSON cell", async () => {
+  const edit = editing();
+  render(<DataGrid columns={columns} rows={rows} edit={edit} ariaLabel="Rows" />);
+  await screen.findByText("Ada");
+  screen.getByRole("grid", { name: "Rows" }).focus();
+  await userEvent.keyboard("{ArrowDown}{ArrowRight}{ArrowRight}x");
+  expect(await screen.findByRole("textbox", { name: "Value of meta" })).toHaveValue(JSON.stringify({ a: 1, b: [2] }, null, 2));
+  expect(edit.onCommit).not.toHaveBeenCalled();
+});
+
+it("lets a NULL cell be set to empty text", async () => {
+  const edit = editing();
+  render(<DataGrid columns={columns} rows={rows} edit={edit} ariaLabel="Rows" />);
+  await userEvent.dblClick((await screen.findAllByText("NULL"))[0]);
+  await userEvent.keyboard("a{Backspace}{Enter}");
+  expect(edit.onCommit).toHaveBeenCalledWith(1, 1, "");
+});
+
+it("does not stage a NULL cell that was only opened", async () => {
+  const edit = editing();
+  render(<DataGrid columns={columns} rows={rows} edit={edit} ariaLabel="Rows" />);
+  await userEvent.dblClick((await screen.findAllByText("NULL"))[0]);
+  await userEvent.keyboard("{Enter}");
+  expect(edit.onCommit).not.toHaveBeenCalled();
+});
+
+it("keeps the selection on the same row when a row is added above it", async () => {
+  const edit = editing();
+  const { rerender } = render(<DataGrid columns={columns} rows={rows} edit={edit} ariaLabel="Rows" />);
+  await userEvent.click(await screen.findByText("Ada"));
+  const added = editing({
+    meta: [{ id: "n0", kind: "new", dirty: [false, false, false] }, ...edit.meta],
+  });
+  rerender(<DataGrid columns={columns} rows={[[null, null, null], ...rows]} edit={added} ariaLabel="Rows" />);
+  expect(screen.getByRole("gridcell", { name: "Ada" })).toHaveAttribute("aria-selected", "true");
+});
+
+const dateColumns: Column[] = [
+  { name: "d", type: "date" },
+  { name: "ts", type: "timestamp with time zone" },
+  { name: "t", type: "time without time zone" },
+];
+const dateRows: Cell[][] = [["2026-12-09", "2026-12-09 10:30:05.412732+00", "10:00:00"]];
+
+it("offers a native picker only for date and timestamp columns and keeps the text for review", async () => {
+  const showPicker = vi.fn();
+  HTMLInputElement.prototype.showPicker = showPicker;
+  const edit = editing({
+    meta: [{ id: "r0", kind: "existing", dirty: [false, false, false] }],
+    nullable: [true, true, true],
+  });
+  render(<DataGrid columns={dateColumns} rows={dateRows} edit={edit} ariaLabel="Rows" />);
+  await userEvent.dblClick(await screen.findByText("2026-12-09"));
+  await userEvent.click(screen.getByRole("button", { name: "Pick a date" }));
+  expect(showPicker).toHaveBeenCalled();
+  fireEvent.change(document.querySelector('input[type="date"]')!, { target: { value: "2027-01-02" } });
+  expect(screen.getByRole("textbox", { name: "Edit d" })).toHaveValue("2027-01-02");
+  expect(edit.onCommit).not.toHaveBeenCalled();
+  await userEvent.keyboard("{Enter}");
+  expect(edit.onCommit).toHaveBeenCalledWith(0, 0, "2027-01-02");
+
+  await userEvent.dblClick(screen.getByText("2026-12-09 10:30:05.412732+00"));
+  fireEvent.change(document.querySelector('input[type="datetime-local"]')!, { target: { value: "2027-01-02T03:04:05" } });
+  expect(screen.getByRole("textbox", { name: "Edit ts" })).toHaveValue("2027-01-02 03:04:05.412732+00");
+  expect(edit.onCommit).toHaveBeenCalledTimes(1);
+  await userEvent.keyboard("{Escape}");
+
+  await userEvent.dblClick(screen.getByText("10:00:00"));
+  expect(screen.getByRole("textbox", { name: "Edit t" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Pick a date" })).not.toBeInTheDocument();
 });

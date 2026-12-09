@@ -41,3 +41,12 @@ export function formatJsonText(text: string) {
   }
   return !opened || inString || stack.length > 0 ? text : out;
 }
+
+export function jsonError(text: string) {
+  try {
+    JSON.parse(text);
+    return null;
+  } catch (error) {
+    return error instanceof Error ? error.message : "Not valid JSON.";
+  }
+}

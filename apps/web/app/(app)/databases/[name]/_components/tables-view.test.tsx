@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useSyncExternalStore } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -72,7 +72,7 @@ const changesResponse = (undo: ReturnType<typeof undoBody>) =>
 type Options = {
   tables?: Schema["tables"];
   rows?: (url: URL) => Response | RowsPage | Promise<Response>;
-  changes?: (call: number) => Response;
+  changes?: (call: number) => Response | Promise<Response>;
 };
 
 let changeCalls = 0;
@@ -497,4 +497,115 @@ it("never writes the history to browser storage", async () => {
   expect(localStorage.length).toBe(0);
   expect(sessionStorage.length).toBe(0);
   expect(nav.get()).not.toContain("undo");
+});
+
+it("drops staged changes when only the offset changes outside the guard, and does not bring them back", async () => {
+  setup();
+  await stageStatusEdit();
+  expect(screen.getByText("1 change")).toBeInTheDocument();
+  act(() => nav.push("/databases/shop/tables?table=public.orders&offset=50"));
+  await waitFor(() => expect(screen.queryByText("1 change")).not.toBeInTheDocument());
+  expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
+  expect(screen.queryByText("shipped")).not.toBeInTheDocument();
+  act(() => nav.push("/databases/shop/tables?table=public.orders"));
+  await screen.findByText("new");
+  expect(screen.queryByText("1 change")).not.toBeInTheDocument();
+  expect(screen.queryByText("shipped")).not.toBeInTheDocument();
+});
+
+it("keeps a staged edit on the same row when a refetch returns the rows in another order", async () => {
+  let calls = 0;
+  const { changeBodies } = setup({
+    rows: () => {
+      calls++;
+      return calls === 1 ? ordersPage : { ...ordersPage, rows: [ordersPage.rows[1], ordersPage.rows[0]] };
+    },
+  });
+  await stageStatusEdit();
+  act(() => {
+    window.dispatchEvent(new Event("offline"));
+    window.dispatchEvent(new Event("online"));
+  });
+  await waitFor(() => expect(calls).toBeGreaterThan(1));
+  await waitFor(() => {
+    const rows = screen.getAllByRole("row").slice(1);
+    expect(within(rows[0]).getByText("2")).toBeInTheDocument();
+  });
+  const edited = screen.getByText("shipped").closest('[role="row"]') as HTMLElement;
+  expect(within(edited).getByText("1")).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(changeBodies()).toHaveLength(1));
+  expect(changeBodies()[0].updates).toEqual([{ key: { id: "1" }, set: { status: "shipped" } }]);
+});
+
+it("cannot edit or tick rows on a placeholder page while the next page loads", async () => {
+  let release: (response: Response) => void = () => {};
+  const { rowRequests } = setup({
+    rows: (url) => (url.searchParams.get("offset") === "0" ? bigPage(50, true) : new Promise<Response>((resolve) => (release = resolve))),
+  });
+  await screen.findByText("1–50 of about 12.4k");
+  await userEvent.click(screen.getByRole("button", { name: "Next page" }));
+  await waitFor(() => expect(rowRequests()).toHaveLength(2));
+  expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Add record" })).toBeDisabled();
+  await userEvent.dblClick(screen.getAllByText("x")[0]);
+  expect(screen.queryByRole("textbox", { name: /Edit/ })).not.toBeInTheDocument();
+  release(new Response(JSON.stringify(bigPage(3, false))));
+  await screen.findByText("51–53");
+  expect(screen.getAllByRole("checkbox").length).toBeGreaterThan(0);
+});
+
+it("cannot edit while a save is in flight", async () => {
+  let release: (response: Response) => void = () => {};
+  setup({ changes: () => new Promise<Response>((resolve) => (release = resolve)) });
+  await stageStatusEdit();
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  await screen.findByRole("button", { name: "Saving…" });
+  await userEvent.dblClick(screen.getByText("paid"));
+  expect(screen.queryByRole("textbox", { name: /Edit/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Add record" })).toBeDisabled();
+  release(changesResponse(undoBody("undo-0")));
+  await waitFor(() => expect(screen.queryByText("1 change")).not.toBeInTheDocument());
+  expect(screen.getAllByRole("checkbox").length).toBeGreaterThan(0);
+});
+
+it("does not carry ticked rows over to the next page", async () => {
+  setup({ rows: (url) => (url.searchParams.get("offset") === "0" ? bigPage(50, true) : bigPage(50, true)) });
+  await screen.findByText("1–50 of about 12.4k");
+  await userEvent.click(screen.getByRole("checkbox", { name: "Select row 1" }));
+  expect(screen.getByRole("button", { name: /Delete/ })).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Next page" }));
+  await screen.findByText(/51–100/);
+  expect(screen.queryByRole("button", { name: /Delete/ })).not.toBeInTheDocument();
+  expect(screen.getByRole("checkbox", { name: "Select row 1" })).not.toBeChecked();
+});
+
+it("steps back a page after a save leaves the page empty, and says so when the offset is past the end", async () => {
+  let saved = false;
+  const { rowRequests } = setup({
+    rows: (url) =>
+      url.searchParams.get("offset") === "0"
+        ? bigPage(50, true)
+        : { ...ordersPage, rows: saved ? [] : [ordersPage.rows[0]], hasMore: false },
+    changes: () => {
+      saved = true;
+      return changesResponse(undoBody("undo-0"));
+    },
+  });
+  await screen.findByText("1–50 of about 12.4k");
+  await userEvent.click(screen.getByRole("button", { name: "Next page" }));
+  await screen.findByText("51–51");
+  await userEvent.click(screen.getByRole("checkbox", { name: "Select row 1" }));
+  await userEvent.click(screen.getByRole("button", { name: /Delete/ }));
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(rowRequests().at(-1)?.searchParams.get("offset")).toBe("0"));
+  expect(nav.get()).not.toContain("offset");
+});
+
+it("says there are no rows on this page when the offset is past the end", async () => {
+  nav.push("/databases/shop/tables?table=public.orders&offset=100");
+  setup({ rows: () => ({ ...ordersPage, rows: [], hasMore: false }) });
+  expect(await screen.findByText("No rows on this page.")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Previous page" })).toBeEnabled();
 });

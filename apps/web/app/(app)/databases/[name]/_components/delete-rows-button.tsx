@@ -1,9 +1,9 @@
 import { Trash2Icon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
-export function DeleteRowsButton({ count, onDelete }: { count: number; onDelete: () => void }) {
+export function DeleteRowsButton({ count, disabled, onDelete }: { count: number; disabled: boolean; onDelete: () => void }) {
   return (
-    <Button type="button" variant="ghost" size="toolbar" onClick={onDelete}>
+    <Button type="button" variant="ghost" size="toolbar" disabled={disabled} onClick={onDelete}>
       <Trash2Icon aria-hidden />
       Delete
       <span className="tabular-nums">{count}</span>

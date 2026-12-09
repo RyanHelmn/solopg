@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { gridData } from "./grid-data";
-import { addNewRow, deleteRows, editCell, editNewCell, emptyStaged } from "./staged";
+import { addNewRow, deleteRows, editCell, editNewCell, emptyStaged, keyColumns, keyOf } from "./staged";
 import type { RowsPage, SchemaTable } from "./types";
 
 const column = (name: string, nullable: boolean) => ({ name, type: "text", nullable, default: null, primaryKey: name === "id" });
@@ -23,11 +23,13 @@ const page: RowsPage = {
   ],
   hasMore: false,
 };
+const names = keyColumns(table);
+const key = (id: string) => keyOf(names, page.columns, [id, null, null]);
 
-it("puts new rows on top, applies edits and flags deleted rows", () => {
-  let staged = editCell(emptyStaged, 0, 1, "paid", "new");
-  staged = deleteRows(staged, ["r1"]);
-  staged = editNewCell(addNewRow(staged), 0, 1, "fresh");
+it("puts new rows on top, applies edits by key and flags deleted rows", () => {
+  let staged = editCell(emptyStaged, names, key("1"), "status", "paid", "new");
+  staged = deleteRows(staged, names, ['["2"]']);
+  staged = editNewCell(addNewRow(staged), 0, "status", "fresh");
   const data = gridData(page, table, staged, []);
   expect(data.rows).toEqual([
     [null, "fresh", null],
@@ -36,15 +38,31 @@ it("puts new rows on top, applies edits and flags deleted rows", () => {
   ]);
   expect(data.meta.map((row) => [row.id, row.kind, row.dirty])).toEqual([
     ["n0", "new", [false, true, false]],
-    ["r0", "existing", [false, true, false]],
-    ["r1", "deleted", [false, false, false]],
+    ['["1"]', "existing", [false, true, false]],
+    ['["2"]', "deleted", [false, false, false]],
   ]);
+  expect(data.keys).toEqual([null, { id: "1" }, { id: "2" }]);
+  expect(data.originals[1]).toEqual(["1", "new", null]);
   expect(data.nullable).toEqual([false, true, true]);
 });
 
-it("leaves out hidden columns and maps back to the full column positions", () => {
+it("shows a staged edit on its own row even when the rows come back in another order", () => {
+  const staged = editCell(emptyStaged, names, key("2"), "status", "void", "paid");
+  const reordered = { ...page, rows: [page.rows[1], page.rows[0]] };
+  expect(gridData(reordered, table, staged, []).rows).toEqual([
+    ["2", "void", "x"],
+    ["1", "new", null],
+  ]);
+});
+
+it("shows nothing for a staged edit whose row is not on the page", () => {
+  const staged = editCell(emptyStaged, names, key("99"), "status", "void", "paid");
+  expect(gridData(page, table, staged, []).rows).toEqual(page.rows);
+});
+
+it("leaves out hidden columns", () => {
   const data = gridData(page, table, emptyStaged, ["status"]);
   expect(data.columns.map((c) => c.name)).toEqual(["id", "note"]);
   expect(data.rows[1]).toEqual(["2", "x"]);
-  expect(data.indexes).toEqual([0, 2]);
+  expect(data.originals[1]).toEqual(["2", "x"]);
 });

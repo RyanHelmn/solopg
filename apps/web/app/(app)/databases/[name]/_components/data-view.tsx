@@ -14,13 +14,13 @@ type Props = {
   grid: GridData | null;
   edit: GridEdit | undefined;
   sort: Sort | null;
-  filtered: boolean;
+  emptyMessage: string;
   onSort: (column: string) => void;
   resetKey: string;
   ariaLabel: string;
 };
 
-export function DataView({ query, grid, edit, sort, filtered, onSort, resetKey, ariaLabel }: Props) {
+export function DataView({ query, grid, edit, sort, emptyMessage, onSort, resetKey, ariaLabel }: Props) {
   if (query.isPending && !query.error) return <RowsSkeleton />;
   return (
     <>
@@ -38,7 +38,7 @@ export function DataView({ query, grid, edit, sort, filtered, onSort, resetKey, 
             onSort={onSort}
             edit={edit}
             resetKey={resetKey}
-            emptyMessage={filtered ? "No rows match these filters." : "This table has no rows."}
+            emptyMessage={emptyMessage}
             ariaLabel={ariaLabel}
           />
         </div>

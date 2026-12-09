@@ -4,7 +4,7 @@ import { createColumnHelper, useTable } from "@tanstack/react-table";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { defaultColumnWidth } from "../_lib/column-types";
-import { CHECK_WIDTH, HEADER_HEIGHT, ROW_HEIGHT, gridFeatures, isExpandable, type Cursor, type GridEdit, type Position } from "../_lib/grid";
+import { CHECK_WIDTH, HEADER_HEIGHT, ROW_HEIGHT, gridFeatures, isExpandable, opensPopover, type Cursor, type GridEdit, type Position } from "../_lib/grid";
 import type { Cell, Column, Sort } from "../_lib/types";
 import { GridHeader } from "./grid-header";
 import { GridRow } from "./grid-row";
@@ -62,7 +62,8 @@ function Grid({ columns, rows, sort = null, onSort, edit = null, emptyMessage = 
   const items = virtualizer.getVirtualItems();
 
   const cellId = (row: number, col: number) => `${gridId}-r${row}-c${col}`;
-  const active = cursor && cursor.row < rows.length && cursor.col < columns.length ? cursor : null;
+  const cursorRow = cursor === null ? -1 : cursor.id !== null && edit ? edit.meta.findIndex((meta) => meta.id === cursor.id) : cursor.row;
+  const active = cursor && cursorRow >= 0 && cursorRow < rows.length && cursor.col < columns.length ? { ...cursor, row: cursorRow } : null;
   const activeRow = active?.row;
   const activeCol = active?.col;
 
@@ -72,15 +73,24 @@ function Grid({ columns, rows, sort = null, onSort, edit = null, emptyMessage = 
     }
   }, [activeRow, activeCol, gridId]);
 
+  const place = (row: number, col: number, mode: Cursor["mode"], initial = "") =>
+    setCursor({ row, col, mode, initial, id: edit?.meta[row]?.id ?? null });
+
   const select = (row: number, col: number) => {
-    setCursor({ row, col, mode: "selected", initial: "" });
+    place(row, col, "selected");
     virtualizer.scrollToIndex(row, { align: "auto" });
   };
 
   const canEdit = (row: number) => edit !== null && edit.meta[row]?.kind !== "deleted";
 
+  const truncatedAt = (row: number, col: number) => {
+    const element = document.getElementById(cellId(row, col))?.querySelector("[data-value]");
+    return element ? element.scrollWidth > element.clientWidth : false;
+  };
+
   const startEdit = (row: number, col: number, initial: string) => {
-    if (canEdit(row)) setCursor({ row, col, mode: "editing", initial });
+    if (!canEdit(row)) return;
+    place(row, col, opensPopover(columns[col], rows[row][col], truncatedAt(row, col)) ? "viewing" : "editing", initial);
   };
 
   const finish = (value: Cell | undefined, refocus: boolean) => {
@@ -96,7 +106,8 @@ function Grid({ columns, rows, sort = null, onSort, edit = null, emptyMessage = 
 
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.target !== event.currentTarget || rows.length === 0) return;
-    const expandable = active !== null && isExpandable(columns[active.col], rows[active.row][active.col], widths[active.col]);
+    const expandable =
+      active !== null && isExpandable(columns[active.col], rows[active.row][active.col], truncatedAt(active.row, active.col));
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
       if (!active) return;

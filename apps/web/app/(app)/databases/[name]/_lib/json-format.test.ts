@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { formatJsonText } from "./json-format";
+import { formatJsonText, jsonError } from "./json-format";
 
 it("indents nested structures", () => {
   expect(formatJsonText('{"a":1,"b":[2,{"c":null}]}')).toBe(
@@ -26,4 +26,10 @@ it("returns text that does not balance unchanged", () => {
   for (const text of ['{"a":1', '{"a":1}}', "[1,2}", '{"a":"b', "plain text", "12345678901234567890", '"just a string"']) {
     expect(formatJsonText(text)).toBe(text);
   }
+});
+
+it("reports whether text is valid JSON", () => {
+  expect(jsonError('{"a":1}')).toBeNull();
+  expect(jsonError("[1,")).toEqual(expect.any(String));
+  expect(jsonError("")).toEqual(expect.any(String));
 });

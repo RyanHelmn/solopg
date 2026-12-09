@@ -20,9 +20,13 @@ function rowsPath(name: string, table: SchemaTable, { sort, filters, limit, offs
   return `/databases/${encodeURIComponent(name)}/explorer/rows?${params}`;
 }
 
+export function rowsQueryKey(name: string, table: SchemaTable, request: Request) {
+  return ["explorer", name, "rows", table.schema, table.name, request.sort, request.filters, request.limit, request.offset];
+}
+
 export function useTableRows(name: string, table: SchemaTable, request: Request) {
   return useQuery({
-    queryKey: ["explorer", name, "rows", table.schema, table.name, request.sort, request.filters, request.limit, request.offset],
+    queryKey: rowsQueryKey(name, table, request),
     queryFn: () => api<RowsPage>(rowsPath(name, table, request)),
     placeholderData: (previous, previousQuery) =>
       previousQuery?.queryKey[3] === table.schema && previousQuery.queryKey[4] === table.name ? previous : undefined,

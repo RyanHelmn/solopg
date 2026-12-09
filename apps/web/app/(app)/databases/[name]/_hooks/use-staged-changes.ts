@@ -1,10 +1,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api } from "@/lib/api";
-import { tableKey } from "../_lib/explorer-url";
 import { recordSave } from "../_lib/saves";
 import {
-  MAX_CHANGES,
   addNewRow,
   buildChanges,
   countChanges,
@@ -12,23 +10,27 @@ import {
   editCell,
   editNewCell,
   emptyStaged,
-  selectableIds,
+  keyColumns,
   type ChangesBody,
+  type Key,
   type SaveResult,
   type Staged,
 } from "../_lib/staged";
-import type { Cell, RowsPage, SchemaTable } from "../_lib/types";
+import type { Cell, SchemaTable } from "../_lib/types";
 
-type Store = { key: string; staged: Staged; ticked: string[] };
+type Store = { scope: string; staged: Staged; ticked: string[] };
 
-export function useStagedChanges(name: string, table: SchemaTable, page: RowsPage | undefined) {
+const fresh = (scope: string): Store => ({ scope, staged: emptyStaged, ticked: [] });
+
+export function useStagedChanges(name: string, table: SchemaTable, scope: string, onSaved: () => void) {
   const queryClient = useQueryClient();
-  const key = tableKey(table);
-  const [store, setStore] = useState<Store>({ key, staged: emptyStaged, ticked: [] });
-  const { staged, ticked } = store.key === key ? store : { staged: emptyStaged, ticked: [] };
-  const update = (change: (current: Omit<Store, "key">) => Partial<Omit<Store, "key">>) =>
+  const names = keyColumns(table);
+  const [store, setStore] = useState<Store>(() => fresh(scope));
+  if (store.scope !== scope) setStore(fresh(scope));
+  const { staged, ticked } = store.scope === scope ? store : fresh(scope);
+  const update = (change: (current: Store) => Partial<Store>) =>
     setStore((previous) => {
-      const current = previous.key === key ? previous : { key, staged: emptyStaged, ticked: [] };
+      const current = previous.scope === scope ? previous : fresh(scope);
       return { ...current, ...change(current) };
     });
 
@@ -42,32 +44,35 @@ export function useStagedChanges(name: string, table: SchemaTable, page: RowsPag
         queryClient.invalidateQueries({ queryKey: ["explorer", name, "schema"] }),
       ]);
       update(() => ({ staged: emptyStaged, ticked: [] }));
+      onSaved();
     },
   });
 
-  const count = countChanges(staged);
   return {
     staged,
     ticked,
-    count,
-    tooMany: count > MAX_CHANGES,
+    count: countChanges(staged),
     saving: mutation.isPending,
     error: mutation.error,
-    commit: (id: string, col: number, value: Cell) => {
-      if (id.startsWith("n")) return update((current) => ({ staged: editNewCell(current.staged, Number(id.slice(1)), col, value) }));
-      const row = Number(id.slice(1));
-      update((current) => ({ staged: editCell(current.staged, row, col, value, page?.rows[row]?.[col] ?? null) }));
-    },
+    commit: (id: string, key: Key | null, column: string, value: Cell, original: Cell) =>
+      update((current) => ({
+        staged:
+          key === null
+            ? editNewCell(current.staged, Number(id.slice(1)), column, value)
+            : editCell(current.staged, names, key, column, value, original),
+      })),
     addRow: () => update((current) => ({ staged: addNewRow(current.staged) })),
     tick: (id: string, checked: boolean) =>
-      update((current) => ({ ticked: checked ? [...current.ticked, id] : current.ticked.filter((other) => other !== id) })),
-    tickAll: (checked: boolean) => update((current) => ({ ticked: checked && page ? selectableIds(page, current.staged) : [] })),
-    deleteTicked: () => update((current) => ({ staged: deleteRows(current.staged, current.ticked), ticked: [] })),
+      update((current) => ({
+        ticked: checked ? [...current.ticked.filter((other) => other !== id), id] : current.ticked.filter((other) => other !== id),
+      })),
+    setTicked: (ids: string[]) => update(() => ({ ticked: ids })),
+    deleteTicked: () => update((current) => ({ staged: deleteRows(current.staged, names, current.ticked), ticked: [] })),
     discard: () => {
       mutation.reset();
       update(() => ({ staged: emptyStaged, ticked: [] }));
     },
-    save: () => page && mutation.mutate(buildChanges(table, page, staged)),
+    save: () => mutation.mutate(buildChanges(table, staged)),
   };
 }
 

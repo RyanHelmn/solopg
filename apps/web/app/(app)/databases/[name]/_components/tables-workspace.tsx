@@ -1,13 +1,14 @@
 "use client";
 
+import { useQueryClient } from "@tanstack/react-query";
 import { useExplorerParams } from "../_hooks/use-explorer-params";
 import { useDiscardGuard } from "../_hooks/use-discard-guard";
 import { useHiddenColumns } from "../_hooks/use-hidden-columns";
 import { useStagedChanges } from "../_hooks/use-staged-changes";
-import { useTableRows } from "../_hooks/use-table-rows";
+import { rowsQueryKey, useTableRows } from "../_hooks/use-table-rows";
 import { tableKey, type ExplorerState } from "../_lib/explorer-url";
 import { defaultSchema, schemaNames } from "../_lib/schema-tables";
-import type { SchemaTable } from "../_lib/types";
+import type { RowsPage, SchemaTable } from "../_lib/types";
 import { DiscardChangesDialog } from "./discard-changes-dialog";
 import { SchemaPicker } from "./schema-picker";
 import { TableList } from "./table-list";
@@ -23,7 +24,14 @@ export function TablesWorkspace({ name, tables }: { name: string; tables: Schema
   const key = tableKey(selected);
   const effective: ExplorerState = match ? params : { ...params, sort: null, filters: [], offset: 0 };
   const query = useTableRows(name, selected, effective);
-  const staged = useStagedChanges(name, selected, query.data);
+  const queryClient = useQueryClient();
+  const scope = JSON.stringify([key, effective.sort, effective.filters, effective.limit, effective.offset]);
+  const staged = useStagedChanges(name, selected, scope, () => {
+    const page = queryClient.getQueryData<RowsPage>(rowsQueryKey(name, selected, effective));
+    if (page?.rows.length === 0 && effective.offset > 0) {
+      navigate({ ...effective, table: key, offset: Math.max(0, effective.offset - effective.limit) });
+    }
+  });
   const { asking, guard, confirm, cancel } = useDiscardGuard(staged.count > 0, staged.discard);
   const schemas = schemaNames(tables);
   const selectTable = (next: string) => guard(() => navigate({ table: next, sort: null, filters: [], limit: params.limit, offset: 0 }));

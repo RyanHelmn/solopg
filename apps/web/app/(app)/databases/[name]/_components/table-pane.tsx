@@ -8,7 +8,7 @@ import { readOnlyReason } from "../_lib/editable";
 import { tableKey, type ExplorerState } from "../_lib/explorer-url";
 import type { Filter } from "../_lib/filters";
 import { gridData } from "../_lib/grid-data";
-import type { SchemaTable } from "../_lib/types";
+import type { Cell, SchemaTable } from "../_lib/types";
 import { AddFilter } from "./add-filter";
 import { AddRecordButton } from "./add-record-button";
 import { ChangesBar } from "./changes-bar";
@@ -38,17 +38,22 @@ export function TablePane({ name, table, params, query, staged, hidden, guard, o
   const reason = readOnlyReason(table);
   const page = query.data;
   const grid = useMemo(() => (page ? gridData(page, table, staged.staged, hidden) : null), [page, table, staged.staged, hidden]);
+  const locked = query.isPlaceholderData || staged.saving;
   const edit =
-    reason === null && grid
+    reason === null && grid && !locked
       ? {
           meta: grid.meta,
           nullable: grid.nullable,
           ticked: staged.ticked,
-          onCommit: (row: number, col: number, value: string | null) => staged.commit(grid.meta[row].id, grid.indexes[col], value),
+          onCommit: (row: number, col: number, value: Cell) =>
+            staged.commit(grid.meta[row].id, grid.keys[row], grid.columns[col].name, value, grid.originals[row][col]),
           onTick: staged.tick,
-          onTickAll: staged.tickAll,
+          onTickAll: (checked: boolean) =>
+            staged.setTicked(checked ? grid.meta.filter((meta) => meta.kind !== "deleted").map((meta) => meta.id) : []),
         }
       : undefined;
+  const emptyMessage =
+    params.filters.length > 0 ? "No rows match these filters." : params.offset > 0 ? "No rows on this page." : "This table has no rows.";
   const changeFilters = (filters: Filter[]) => guard(() => onChange({ filters, offset: 0 }));
   const onSort = (column: string) =>
     guard(() => {
@@ -64,8 +69,8 @@ export function TablePane({ name, table, params, query, staged, hidden, guard, o
           <>
             <AddFilter columns={table.columns} count={params.filters.length} onAdd={(filter) => changeFilters([...params.filters, filter])} />
             <ColumnsMenu columns={table.columns} hidden={hidden} onToggle={onToggleColumn} />
-            {reason === null && <AddRecordButton onAdd={staged.addRow} />}
-            {reason === null && staged.ticked.length > 0 && <DeleteRowsButton count={staged.ticked.length} onDelete={staged.deleteTicked} />}
+            {reason === null && <AddRecordButton disabled={locked} onAdd={staged.addRow} />}
+            {reason === null && staged.ticked.length > 0 && <DeleteRowsButton count={staged.ticked.length} disabled={locked} onDelete={staged.deleteTicked} />}
           </>
         }
         notice={reason}
@@ -80,8 +85,8 @@ export function TablePane({ name, table, params, query, staged, hidden, guard, o
                 limit={params.limit}
                 estimate={params.filters.length > 0 ? null : table.estimatedRows}
                 busy={query.isPlaceholderData}
-                onLimit={(limit) => guard(() => onChange({ limit, offset: 0 }))}
-                onOffset={(offset) => guard(() => onChange({ offset }))}
+                onLimit={(limit) => onChange({ limit, offset: 0 })}
+                onOffset={(offset) => onChange({ offset })}
               />
             )}
             <SavesPopover name={name} guard={guard} />
@@ -101,7 +106,6 @@ export function TablePane({ name, table, params, query, staged, hidden, guard, o
           </>
         }
         saveError={staged.error}
-        onRetrySave={staged.save}
         filters={params.filters}
         onRemoveFilter={(index) => changeFilters(params.filters.filter((_, i) => i !== index))}
       />
@@ -110,7 +114,7 @@ export function TablePane({ name, table, params, query, staged, hidden, guard, o
         grid={grid}
         edit={edit}
         sort={params.sort}
-        filtered={params.filters.length > 0}
+        emptyMessage={emptyMessage}
         onSort={onSort}
         resetKey={JSON.stringify([tableKey(table), params.sort, params.filters, params.limit, params.offset, refreshes])}
         ariaLabel={`Rows of ${table.schema}.${table.name}`}

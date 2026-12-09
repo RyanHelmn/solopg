@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { cn } from "@/lib/utils";
 import { isNumericType } from "../_lib/column-types";
 import { isExpandable, type Cursor } from "../_lib/grid";
@@ -31,9 +32,11 @@ function content(value: Cell, kind: RowMeta["kind"], dirty: boolean) {
 }
 
 export function GridCell({ id, colIndex, column, value, width, cursor, kind, dirty, nullable, editable, onSelect, onEdit, onFinish, onViewChange }: Props) {
+  const [truncated, setTruncated] = useState(false);
   const numeric = isNumericType(column.type);
   const editing = cursor?.mode === "editing";
-  const expandable = cursor !== null && !editing && isExpandable(column, value, width);
+  const viewing = cursor?.mode === "viewing";
+  const expandable = cursor !== null && !editing && isExpandable(column, value, truncated);
   return (
     <div
       id={id}
@@ -54,21 +57,32 @@ export function GridCell({ id, colIndex, column, value, width, cursor, kind, dir
       {editing ? (
         <CellEditor
           initial={cursor.initial}
-          original={value ?? ""}
+          original={value}
+          type={column.type}
           nullable={nullable}
           numeric={numeric}
           ariaLabel={`Edit ${column.name}`}
           onDone={onFinish}
         />
       ) : (
-        <span className="block truncate px-3">{content(value, kind, dirty)}</span>
+        <span
+          data-value
+          ref={(element) => {
+            if (element && cursor) setTruncated(element.scrollWidth > element.clientWidth);
+          }}
+          className="block truncate px-3"
+        >
+          {content(value, kind, dirty)}
+        </span>
       )}
-      {expandable && (
+      {cursor && !editing && (expandable || viewing) && (
         <ValuePopover
           column={column}
           value={value}
           editable={editable}
-          open={cursor.mode === "viewing"}
+          nullable={nullable}
+          expandable={expandable}
+          open={viewing}
           onOpenChange={onViewChange}
           onApply={(next) => onFinish(next, true)}
         />

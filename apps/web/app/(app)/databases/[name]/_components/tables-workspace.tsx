@@ -1,6 +1,9 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
+import { PlusIcon } from "lucide-react";
+import { useState } from "react";
+import { Button } from "@/components/ui/button";
 import { useExplorerParams } from "../_hooks/use-explorer-params";
 import { useDiscardGuard } from "../_hooks/use-discard-guard";
 import { useHiddenColumns } from "../_hooks/use-hidden-columns";
@@ -9,6 +12,7 @@ import { rowsQueryKey, useTableRows } from "../_hooks/use-table-rows";
 import { tableKey, type ExplorerState } from "../_lib/explorer-url";
 import { defaultSchema, schemaNames } from "../_lib/schema-tables";
 import type { RowsPage, SchemaTable } from "../_lib/types";
+import { NewTablePane } from "./new-table-pane";
 import { DiscardChangesDialog } from "./discard-changes-dialog";
 import { SchemaPicker } from "./schema-picker";
 import { TableList } from "./table-list";
@@ -34,6 +38,7 @@ export function TablesWorkspace({ name, tables }: { name: string; tables: Schema
   });
   const { asking, guard, confirm, cancel } = useDiscardGuard(staged.count > 0, staged.discard);
   const schemas = schemaNames(tables);
+  const [creating, setCreating] = useState(false);
   const selectTable = (next: string) => guard(() => navigate({ table: next, sort: null, filters: [], limit: params.limit, offset: 0 }));
   return (
     <div className="flex h-full min-h-0">
@@ -48,9 +53,33 @@ export function TablesWorkspace({ name, tables }: { name: string; tables: Schema
             }}
           />
         )}
-        <TableList key={schema} tables={inSchema} selectedKey={key} onSelect={selectTable} />
+        <TableList
+          key={schema}
+          tables={inSchema}
+          selectedKey={creating ? "" : key}
+          onSelect={(next) => {
+            setCreating(false);
+            selectTable(next);
+          }}
+        />
+        <Button variant="outline" size="sm" className="m-3 mt-0" disabled={creating} onClick={() => guard(() => setCreating(true))}>
+          <PlusIcon aria-hidden />
+          New table
+        </Button>
       </aside>
-      <section aria-label="Table" className="flex min-w-0 flex-1 flex-col">
+      <section aria-label={creating ? "New table" : "Table"} className="flex min-w-0 flex-1 flex-col">
+        {creating ? (
+          <NewTablePane
+            name={name}
+            schema={schema}
+            tables={tables}
+            onCancel={() => setCreating(false)}
+            onCreated={(table) => {
+              setCreating(false);
+              navigate({ table, sort: null, filters: [], limit: params.limit, offset: 0 });
+            }}
+          />
+        ) : (
         <TablePane
           key={key}
           name={name}
@@ -63,6 +92,7 @@ export function TablesWorkspace({ name, tables }: { name: string; tables: Schema
           onToggleColumn={(column) => hiddenColumns.toggle(key, column)}
           onChange={(patch) => navigate({ ...effective, table: key, ...patch })}
         />
+        )}
       </section>
       {asking && <DiscardChangesDialog onConfirm={confirm} onCancel={cancel} />}
     </div>

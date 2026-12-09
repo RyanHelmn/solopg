@@ -78,6 +78,18 @@ describe("BackupsView", () => {
     expect(screen.getByText("Failed")).toBeInTheDocument();
   });
 
+  it("shows the restore range from the oldest good backup, and the command", async () => {
+    setup({ ...base, backups: [base.backups[0], { ...base.backups[0], label: "old-failed", finished: 1767000000, ok: false }, { ...base.backups[0], label: "old", finished: 1767142800 }] });
+    expect(await screen.findByText("2025-12-31 01:00:00 UTC")).toBeInTheDocument();
+    expect(screen.getByText('sudo solopg restore --time "YYYY-MM-DD HH:MM:SS"')).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Copy restore command" })).toBeInTheDocument();
+  });
+
+  it("says there is nothing to restore from without a good backup", async () => {
+    setup({ ...base, backups: [{ ...base.backups[0], ok: false }] });
+    expect(await screen.findByText(/nothing to restore from yet/)).toBeInTheDocument();
+  });
+
   it("limits recent backups to ten", async () => {
     setup({ ...base, backups: Array.from({ length: 12 }, (_, i) => ({ ...base.backups[0], label: `b${i}` })) });
     await screen.findByText("This server's disk");

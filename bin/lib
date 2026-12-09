@@ -126,7 +126,7 @@ pigsty_apply() {
   LOG=$(mktemp)
   if "$@" >> "$LOG" 2>&1 9>&-; then rm -f "$LOG"; return 0; fi
   tail -25 "$LOG"
-  cp -p pigsty.yml.solopg.bak pigsty.yml
+  cp -p pigsty.yml.solopg.bak pigsty.yml || { echo "$what: failed to apply, and pigsty.yml could not be put back from pigsty.yml.solopg.bak: copy it back by hand (log: $LOG)"; exit 1; }
   if "$@" >> "$LOG" 2>&1 9>&-; then echo "$what: failed to apply, pigsty.yml was restored and the live config is back as it was (log: $LOG)"
   else echo "$what: pigsty.yml was restored from pigsty.yml.solopg.bak but re-applying it failed, so the live config may not match it: check $LOG"; fi
   exit 1

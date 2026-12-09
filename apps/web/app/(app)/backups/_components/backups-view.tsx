@@ -4,6 +4,7 @@ import { QueryError } from "@/components/query-error";
 import { useBackups } from "../_hooks/use-backups";
 import { BackupHealth } from "./backup-health";
 import { BackupJob } from "./backup-job";
+import { RestoreGuide } from "./restore-guide";
 import { S3Form } from "./s3-form";
 
 export function BackupsView() {
@@ -15,6 +16,7 @@ export function BackupsView() {
       <BackupHealth data={data} />
       <BackupJob job={data.job} />
       <S3Form backups={data} />
+      <RestoreGuide backups={data.backups} />
     </div>
   );
 }

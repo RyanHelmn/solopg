@@ -29,6 +29,7 @@ solopg: create, branch and share Postgres databases on a Pigsty server you own
   solopg import-status [name]        list imports started from the dashboard, or show one import's log  (--clear to forget a finished one)
   solopg alerts                      show the alert settings and what the checks say now; 'alerts set' reads KEY=value lines, 'alerts test' sends a test, 'alerts check' is what the timer runs  (run as root)
   solopg backup                      show where backups go and how the last ones went; 'backup s3' moves them to S3-compatible storage, 'backup now' takes a full backup, 'backup passphrase' shows the passphrase  (run as root)
+  solopg restore --time "<when>"     put every database back to how it was at a UTC time such as "2026-01-31 14:05:00"; current data is kept in /pg/data-backup unless --discard  (run as root, --yes to skip the question)
   solopg update                      install the latest Solopg from GitHub  (run as root)
 EOF
 }
@@ -127,5 +128,6 @@ case "$cmd" in
   import-status) run db-import-status "$@" ;;
   alerts)  run alerts "$@" ;;
   backup)  run backup "$@" ;;
+  restore) run restore "$@" ;;
   *)       usage; [ -z "$cmd" ] || exit 1 ;;
 esac

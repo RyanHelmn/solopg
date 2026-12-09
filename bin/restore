@@ -1,0 +1,84 @@
+#!/bin/bash
+set -euo pipefail
+# shellcheck source=/dev/null
+. "$(dirname "$(readlink -f "$0")")/lib"
+usage() { echo "usage: solopg restore --time \"YYYY-MM-DD HH:MM:SS\" [--discard] [--yes]  (the time is UTC)"; exit 1; }
+need_root
+T=; DISCARD=0; YES=0; OLD=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --time) T=${2:-}; shift 2 || usage ;;
+    --discard) DISCARD=1; shift ;;
+    --yes) YES=1; shift ;;
+    *) usage ;;
+  esac
+done
+[[ "$T" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}\ [0-9]{2}:[0-9]{2}(:[0-9]{2})?$ ]] || usage
+[ ${#T} = 19 ] || T="$T:00"
+AT=$(date -u -d "$T" +%s 2>/dev/null) || { echo "$T is not a real date and time: nothing done"; exit 1; }
+D=/pg/data
+LOG=/var/lib/solopg/restore.log
+cd "$PIGSTY_HOME"
+[ -x ./pgsql-pitr.yml ] || { echo "pgsql-pitr.yml not found in $PIGSTY_HOME: this Pigsty is too old to restore with Solopg. Nothing done"; exit 1; }
+pigsty_lock
+if systemctl is-active --quiet solopg-backup 2>/dev/null; then echo "a backup is running: nothing done, try again when it has finished"; exit 1; fi
+FROM=$(cd /tmp && sudo -u postgres pgbackrest --io-timeout=20 info --output=json 2>/dev/null | tr -d ' \n' | awk -v RS='"error":' 'NR > 1 && /^false/ && match($0, /"timestamp":\{"start":[0-9]+,"stop":[0-9]+/) { s = substr($0, RSTART, RLENGTH); sub(/.*:/, "", s); if (m == 0 || s + 0 < m) m = s + 0 } END { print m + 0 }') || FROM=0
+[ "$FROM" != 0 ] || { echo "no successful backup was found (pgbackrest info): there is nothing to restore from. Nothing done"; exit 1; }
+utc() { date -u -d "@$1" '+%Y-%m-%d %H:%M:%S'; }
+[ "$AT" -gt "$FROM" ] || { echo "$T is before the oldest backup finished: the earliest time you can restore to is just after $(utc "$FROM") UTC. Nothing done"; exit 1; }
+[ "$AT" -le "$(date +%s)" ] || { echo "$T UTC is in the future (it is now $(utc "$(date +%s)") UTC): nothing done"; exit 1; }
+if [ $DISCARD = 0 ] && [ -d $D ]; then
+  NEED=$(du -sk $D | cut -f1)
+  FREE=$(df -Pk $D | awk 'NR == 2 { print $4 }')
+  [ ! -d $D-backup ] || OLD=$(du -sk $D-backup | cut -f1)
+  [ $((FREE + OLD)) -ge "$NEED" ] || { echo "not enough room to keep the current data beside the restored copy: $((NEED / 1024)) MB needed, $(((FREE + OLD) / 1024)) MB free. Free some space, or re-run with --discard to restore over the current data without keeping it. Nothing done"; exit 1; }
+fi
+echo "This puts every database on this server back to how it was at $T UTC."
+echo "Everything written after that time is lost: rows, tables, databases made since, passwords changed since."
+echo "PostgreSQL is stopped while it runs, so every app is disconnected."
+if [ $DISCARD = 1 ]; then echo "The current data is NOT kept (--discard)."
+elif [ -d $D-backup ]; then echo "The current data is first moved to $D-backup, replacing the copy an earlier restore left there."
+else echo "The current data is first moved to $D-backup."; fi
+if [ $YES = 0 ]; then
+  ( : </dev/tty ) 2>/dev/null || { echo "no terminal to confirm on: nothing done, re-run with --yes"; exit 1; }
+  read -rp "type $CLUSTER to restore: " A </dev/tty
+  [ "$A" = "$CLUSTER" ] || { echo "not confirmed: nothing done"; exit 1; }
+fi
+install -d -m 700 /var/lib/solopg
+: > $LOG
+# ordering: recovery stops with an error unless a commit later than the target time is in the archive, so make one and have 'check' archive it before PostgreSQL is stopped
+if ! { P -c "select txid_current()" && (cd /tmp && sudo -u postgres pgbackrest --stanza="$CLUSTER" check); } >> $LOG 2>&1; then
+  echo "could not archive the latest changes (is PostgreSQL down?): carrying on, but a time in the last few minutes may not be reachable"
+fi
+failed() {
+  echo "$1 (log: $LOG)"
+  if [ $DISCARD = 0 ] && [ -d $D-backup ]; then
+    echo "the data from before the restore is in $D-backup. To put it back:"
+    echo "  systemctl stop patroni; sudo -u postgres $B/pg_ctl -D $D stop -m immediate; mv $D $D-failed && mv $D-backup $D && systemctl start patroni && sudo -u postgres patronictl -c /etc/patroni/patroni.yml resume $CLUSTER"
+  fi
+  exit 1
+}
+pitr() { ./pgsql-pitr.yml -l "$CLUSTER" -t "$1" -e "{\"pg_pitr\":{\"time\":\"$T+00\",\"action\":\"promote\",\"backup\":$([ $DISCARD = 1 ] && echo false || echo true)}}" >> $LOG 2>&1 9>&-; }
+recovering() { (cd /tmp && P -c "select pg_is_in_recovery()" 2>/dev/null); }
+echo "restoring to $T UTC: stopping PostgreSQL and copying the backup back"
+# ordering: Pigsty waits for this file to say recovery is consistent, and a file left by an earlier restore already says so
+rm -f /pg/tmp/recovery.log
+pitr down,pitr || { tail -n 25 $LOG; failed "the restore failed"; }
+echo "replaying changes up to $T UTC"
+# ordering: Pigsty hands over to Patroni as soon as recovery is consistent, which would replay past the target time; wait for the promotion first
+MISS=0
+until [ "$(recovering)" = f ]; do
+  if [ -z "$(recovering)" ]; then MISS=$((MISS + 1)); else MISS=0; fi
+  [ $MISS -lt 5 ] || { tail -n 15 /pg/tmp/recovery.log 2>/dev/null || true; failed "PostgreSQL stopped before it reached $T UTC"; }
+  sleep 2
+done
+pitr up || { tail -n 25 $LOG; failed "the data was restored but PostgreSQL did not come back under Patroni"; }
+N=0
+until [ "$(recovering)" = f ]; do
+  N=$((N + 1))
+  [ $N -lt 60 ] || failed "the data was restored but PostgreSQL is not accepting writes yet: check 'sudo -u postgres patronictl -c /etc/patroni/patroni.yml list'"
+  sleep 2
+done
+echo "restored: every database is back to how it was at $T UTC and PostgreSQL is running"
+[ $DISCARD = 1 ] || echo "the data from before the restore is in $D-backup: delete it when you are sure you do not need it (rm -rf $D-backup)"
+echo "run 'solopg backup now' to take a fresh full backup"

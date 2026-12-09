@@ -28,8 +28,9 @@ check_values() {
   [[ "$RETENTION_DAYS" =~ ^[0-9]{1,3}$ ]] && [ "$((10#$RETENTION_DAYS))" -ge 1 ] && [ "$((10#$RETENTION_DAYS))" -le 365 ] || { echo "backups must be kept for a whole number of days from 1 to 365: nothing changed"; return 1; }
   RETENTION_DAYS=$((10#$RETENTION_DAYS))
 }
-if [ -f $F ]; then { take "$INPUT CIPHER_PASS " < $F && [[ "$CIPHER_PASS" =~ ^[0-9a-f]{64}$ ]]; } || { echo "$F could not be read: restore it from your copy, nothing done"; exit 1; }; fi
 cd "$PIGSTY_HOME"
+[ "${1:-}" != s3 ] || pigsty_lock
+if [ -f $F ]; then { take "$INPUT CIPHER_PASS " < $F && [[ "$CIPHER_PASS" =~ ^[0-9a-f]{64}$ ]]; } || { echo "$F could not be read: restore it from your copy, nothing done"; exit 1; }; fi
 METHOD=$(yml_get pgbackrest_method)
 METHOD=${METHOD:-local}
 job_state() {
@@ -79,7 +80,6 @@ case "${1:-}" in
       solopg) ;;
       *) echo "backups already go to the repository '$METHOD', set up outside Solopg: nothing changed"; exit 1 ;;
     esac
-    pigsty_lock
     pigsty_one_pg_hba_list
     WAS="$METHOD $S3_ENDPOINT $S3_BUCKET $S3_PATH"
     if [ -t 0 ]; then

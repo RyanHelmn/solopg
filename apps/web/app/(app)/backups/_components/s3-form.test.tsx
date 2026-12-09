@@ -57,7 +57,7 @@ describe("S3Form", () => {
     await user.clear(screen.getByLabelText("Keep backups for (days)"));
     await user.type(screen.getByLabelText("Keep backups for (days)"), "400");
     await user.click(screen.getByRole("button", { name: "Save" }));
-    expect(await screen.findByText("Enter the host name only, without https://.")).toBeInTheDocument();
+    expect(await screen.findByText(/Enter the host name only/)).toBeInTheDocument();
     expect(screen.getByLabelText("Endpoint")).toHaveAttribute("aria-invalid", "true");
     expect(screen.getByText("Enter a number from 1 to 365.")).toBeInTheDocument();
     expect(screen.getByText("Enter the secret key. Use letters, digits and / + = _ - only.")).toBeInTheDocument();

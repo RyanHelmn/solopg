@@ -6,23 +6,26 @@ export const EXEC_FILE = Symbol("EXEC_FILE");
 export type ExecFile = (
   file: string,
   args: string[],
+  input?: string,
 ) => Promise<{ stdout: string; stderr: string }>;
 
-export const nodeExecFile: ExecFile = (file, args) =>
+export const nodeExecFile: ExecFile = (file, args, input) =>
   new Promise((resolve, reject) => {
-    execFile(file, args, { maxBuffer: 64 * 1024 * 1024 }, (error, stdout, stderr) => {
+    const child = execFile(file, args, { maxBuffer: 64 * 1024 * 1024 }, (error, stdout, stderr) => {
       if (error) reject(Object.assign(error, { stdout, stderr }));
       else resolve({ stdout, stderr });
     });
+    child.stdin?.end(input);
   });
 
 @Injectable()
 export class SolopgCliService {
   constructor(@Inject(EXEC_FILE) private readonly exec: ExecFile) {}
 
-  async run(args: string[]): Promise<string> {
+  async run(args: string[], input?: string): Promise<string> {
     try {
-      const { stdout } = await this.exec("sudo", ["-n", "/usr/local/bin/solopg", ...args]);
+      const command = ["-n", "/usr/local/bin/solopg", ...args];
+      const { stdout } = await (input === undefined ? this.exec("sudo", command) : this.exec("sudo", command, input));
       return stdout;
     } catch (error) {
       const { stdout, stderr } = error as { stdout?: string; stderr?: string };

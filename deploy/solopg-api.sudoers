@@ -10,6 +10,9 @@ Cmnd_Alias SOLOPG_API = \
     /usr/local/bin/solopg extension *, \
     /usr/local/bin/solopg rotate *, \
     /usr/local/bin/solopg drop *, \
+    /usr/local/bin/solopg import * --start, \
+    /usr/local/bin/solopg import-status "", \
+    /usr/local/bin/solopg import-status *, \
     /usr/local/bin/solopg branch *, \
     /usr/local/bin/solopg expose *, \
     /usr/local/bin/solopg unexpose *, \

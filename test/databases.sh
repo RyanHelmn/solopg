@@ -137,7 +137,7 @@ q -d evil -c "create view public.pg_extension as select public.f() as extname" -
 $F branch evil b >/dev/null
 t "owner-planted function ran as superuser" [ -z "$(q -d evil -c "select to_regclass('public.pwned')")" ]
 $F drop evil_b --yes >/dev/null; $F drop evil --yes >/dev/null
-refuse "migrate onto a protected name" "protected" $F migrate postgres --refresh --yes
+refuse "import onto a protected name" "protected" $F import postgres --refresh --yes
 refuse "expose of a protected database" "protected" $F expose meta
 echo "--- 9 a database that is not a branch is not refreshed"
 q -c "grant connect on database solopg to public"

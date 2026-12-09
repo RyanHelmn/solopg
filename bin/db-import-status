@@ -1,0 +1,24 @@
+#!/bin/bash
+set -euo pipefail
+# shellcheck source=/dev/null
+. "$(dirname "$(readlink -f "$0")")/lib"
+[ $# -le 1 ] || { echo "usage: solopg import-status [name]"; exit 1; }
+need_root
+J=/var/lib/solopg/import
+state() {
+  if [ -e "$J/$1.url" ] || ! flock -n "$J/$1.lock" true; then echo running
+  elif [ "$(tail -n 1 "$J/$1.log")" = "result=ok" ]; then echo "done"
+  else echo failed; fi
+}
+if [ $# = 0 ]; then
+  for f in "$J"/*.log; do
+    [ -e "$f" ] || continue
+    n=$(basename "$f" .log)
+    printf '%s\t%s\n' "$n" "$(state "$n")"
+  done
+  exit 0
+fi
+valid_name "$1"
+[ -f "$J/$1.log" ] || { echo "no import into $1 is on record"; exit 1; }
+echo "state=$(state "$1")"
+tail -n 200 "$J/$1.log" | grep -v '^result=' || [ $? -eq 1 ]

@@ -25,7 +25,8 @@ solopg: create, branch and share Postgres databases on a Pigsty server you own
   solopg setup-public                install a TLS certificate and open the ports for public access  (run as root)
   solopg setup-dashboard             serve the dashboard at http://<ip> or https://<hostname>, or tunnel only when blank  (run as root)
   solopg setup-code                  show the code the sign-up page asks for  (run as root)
-  solopg migrate <name>              copy a Neon database onto this server   (--refresh to re-copy, --yes to skip the question)
+  solopg import <name>               copy a database from Neon, Supabase or any PostgreSQL server; paste its connection string when asked  (--refresh to re-copy, --yes to skip the question)
+  solopg import-status [name]        list imports started from the dashboard, or show one import's log
   solopg update                      install the latest Solopg from GitHub  (run as root)
 EOF
 }
@@ -120,6 +121,7 @@ case "$cmd" in
   setup-public) run public-setup ;;
   setup-dashboard) run dashboard-setup ;;
   setup-code) run setup-code ;;
-  migrate) run neon-migrate "$@" ;;
+  import|migrate) run db-import "$@" ;;
+  import-status) run db-import-status "$@" ;;
   *)       usage; [ -z "$cmd" ] || exit 1 ;;
 esac

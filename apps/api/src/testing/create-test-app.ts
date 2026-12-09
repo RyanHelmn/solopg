@@ -10,7 +10,7 @@ import { ENV } from "../startup/env.js";
 export const WEB_ORIGIN = "https://dash.example.test";
 
 export async function createTestApp(signedIn = true) {
-  const cli = { run: jest.fn<(args: string[]) => Promise<string>>() };
+  const cli = { run: jest.fn<(args: string[], input?: string) => Promise<string>>() };
   const pgSession = {
     query: jest.fn<PgSession["query"]>(),
     script: jest.fn<PgSession["script"]>(),

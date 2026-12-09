@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useSyncExternalStore } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -124,4 +124,55 @@ it("shows the columns of the table in the columns view", async () => {
   await userEvent.click(screen.getByRole("tab", { name: "Columns" }));
   const table = await screen.findByRole("table");
   expect(within(table).getByText("status")).toBeInTheDocument();
+});
+
+function scrollToEnd(grid: HTMLElement) {
+  grid.scrollTop = 100_000;
+  fireEvent.scroll(grid);
+}
+
+const rowsOf = (count: number) => Array.from({ length: count }, (_, index) => [String(index)]);
+const page = (count: number, hasMore: boolean) =>
+  new Response(JSON.stringify({ columns: [{ name: "id", type: "integer" }], rows: rowsOf(count), hasMore }));
+
+it("loads the next page at offset 100 when scrolled to the end, and stops when there is no more", async () => {
+  const pages = [page(100, true), page(5, false)];
+  const { rowRequests } = setup(() => pages.shift() ?? page(0, false));
+  const grid = await screen.findByRole("grid");
+  await screen.findByText(/Showing 100 /);
+  scrollToEnd(grid);
+  await waitFor(() => expect(rowRequests()).toHaveLength(2));
+  expect(rowRequests()[1].searchParams.get("offset")).toBe("100");
+  await screen.findByText("All 105 rows");
+  scrollToEnd(grid);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(rowRequests()).toHaveLength(2);
+});
+
+it("does not request another page while one is in flight", async () => {
+  let release: (response: Response) => void = () => {};
+  const pending = new Promise<Response>((resolve) => (release = resolve));
+  let calls = 0;
+  const fetchMock = vi.fn<typeof fetch>(async (input) => {
+    if (String(input).includes("/explorer/schema")) return new Response(JSON.stringify(schema));
+    calls++;
+    return calls === 1 ? page(100, true) : pending;
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <TablesView name="shop" />
+    </QueryClientProvider>,
+  );
+  const grid = await screen.findByRole("grid");
+  await screen.findByText(/Showing 100 /);
+  scrollToEnd(grid);
+  await waitFor(() => expect(calls).toBe(2));
+  scrollToEnd(grid);
+  scrollToEnd(grid);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(calls).toBe(2);
+  release(page(1, false));
+  await screen.findByText("All 101 rows");
+  expect(calls).toBe(2);
 });

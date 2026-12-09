@@ -1,7 +1,11 @@
 import type { Cell, Column } from "./types";
 
-function field(value: Cell) {
-  if (value === null) return "";
+const FORMULA_START = /^[=+\-@\t\r]/;
+const NUMERIC_LITERAL = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/;
+
+function field(cell: Cell) {
+  if (cell === null) return "";
+  const value = FORMULA_START.test(cell) && !NUMERIC_LITERAL.test(cell) ? `'${cell}` : cell;
   return /[",\r\n]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value;
 }
 
@@ -16,5 +20,5 @@ export function downloadCsv(filename: string, csv: string) {
   link.href = url;
   link.download = filename;
   link.click();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

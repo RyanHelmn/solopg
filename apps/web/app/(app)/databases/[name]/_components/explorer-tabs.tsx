@@ -14,7 +14,7 @@ export function ExplorerTabs({ name, active }: { name: string; active: ExplorerT
       {TABS.map(({ id, label }) => (
         <Link
           key={id}
-          href={`/databases/${name}/${id}`}
+          href={`/databases/${encodeURIComponent(name)}/${id}`}
           aria-current={active === id ? "page" : undefined}
           className={cn(
             "flex items-center border-b-2 px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",

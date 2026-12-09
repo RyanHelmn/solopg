@@ -18,7 +18,7 @@ const SqlEditor = dynamic(() => import("./sql-editor").then((module) => module.S
 
 export function SqlView({ name }: { name: string }) {
   const { data: schema } = useSchema(name);
-  const { outcome, running, run } = useRunQuery(name);
+  const { outcome, runId, running, run } = useRunQuery(name);
   const editor = useRef<EditorHandle>(null);
   const [initialDoc] = useState(() => loadDraft(name));
   const current = useRef<EditorState>({ doc: initialDoc, from: 0, to: 0 });
@@ -56,7 +56,7 @@ export function SqlView({ name }: { name: string }) {
       <div className="min-h-0 flex-1">
         <SplitPane
           top={<SqlEditor initialDoc={initialDoc} schema={schema} onChange={onChange} onRun={execute} editorRef={editor} />}
-          bottom={<ResultsPane outcome={outcome} running={running} />}
+          bottom={<ResultsPane outcome={outcome} runId={runId} running={running} />}
         />
       </div>
     </div>

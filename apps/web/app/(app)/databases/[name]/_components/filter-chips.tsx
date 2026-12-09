@@ -3,11 +3,22 @@ import { FILTER_LABELS, describeFilter, needsValue, type Filter } from "../_lib/
 
 type Props = { filters: Filter[]; onRemove: (index: number) => void };
 
+function chipKeys(filters: Filter[]) {
+  const seen = new Map<string, number>();
+  return filters.map((filter) => {
+    const base = JSON.stringify([filter.column, filter.op, filter.value ?? null]);
+    const count = seen.get(base) ?? 0;
+    seen.set(base, count + 1);
+    return count === 0 ? base : `${base}#${count}`;
+  });
+}
+
 export function FilterChips({ filters, onRemove }: Props) {
+  const keys = chipKeys(filters);
   return (
     <ul aria-label="Active filters" className="flex flex-wrap items-center gap-1.5">
       {filters.map((filter, index) => (
-        <li key={index} className="flex items-center gap-1 rounded-md border bg-muted py-0.5 pr-0.5 pl-2 text-xs">
+        <li key={keys[index]} className="flex items-center gap-1 rounded-md border bg-muted py-0.5 pr-0.5 pl-2 text-xs">
           <span className="font-medium">{filter.column}</span>
           <span className="text-muted-foreground">{FILTER_LABELS[filter.op]}</span>
           {needsValue(filter.op) && <span>{filter.value}</span>}

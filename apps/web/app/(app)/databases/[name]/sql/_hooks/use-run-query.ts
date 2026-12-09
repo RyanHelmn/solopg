@@ -26,15 +26,17 @@ async function execute(name: string, { doc, from, to }: RunRequest): Promise<Run
 export function useRunQuery(name: string) {
   const queryClient = useQueryClient();
   const [outcome, setOutcome] = useState<RunOutcome | null>(null);
+  const [runId, setRunId] = useState(0);
   const mutation = useMutation({
     mutationFn: (request: RunRequest) => execute(name, request),
     onSuccess: (result, { doc, from, to }) => {
       setOutcome(result);
+      setRunId((id) => id + 1);
       addHistory(name, doc.slice(from, to), result.kind !== "results");
       if (result.kind === "results" && changesSchema(result.results)) {
-        void queryClient.invalidateQueries({ queryKey: ["explorer", name, "schema"] });
+        void queryClient.invalidateQueries({ queryKey: ["explorer", name] });
       }
     },
   });
-  return { outcome, running: mutation.isPending, run: mutation.mutate };
+  return { outcome, runId, running: mutation.isPending, run: mutation.mutate };
 }

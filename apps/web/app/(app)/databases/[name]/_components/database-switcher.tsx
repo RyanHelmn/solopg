@@ -33,7 +33,7 @@ export function DatabaseSwitcher({ current, databases, tab }: Props) {
         {entries.map(({ database, branch }) => (
           <DropdownMenuItem key={database.name} asChild>
             <Link
-              href={`/databases/${database.name}/${tab}`}
+              href={`/databases/${encodeURIComponent(database.name)}/${tab}`}
               aria-current={database.name === current.name ? "true" : undefined}
               className={cn("text-[13px]", branch && "pl-6", database.name === current.name && "bg-accent text-accent-foreground")}
             >

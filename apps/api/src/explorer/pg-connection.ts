@@ -21,24 +21,42 @@ export type PgConnect = (credentials: PgCredentials) => Promise<PgSession>;
 const CONNECTION_TIMEOUT_MS = 5000;
 const ANSWER_GUARD_MS = 35000;
 
+const CANCEL_LINGER_MS = 2000;
+
 const rawTextTypes = { getTypeParser: () => (value: string) => value };
 
 export const connectPg: PgConnect = async (credentials) => {
-  const client = new pg.Client({
+  const config = {
     host: "127.0.0.1",
     ...credentials,
     ssl: false,
     connectionTimeoutMillis: CONNECTION_TIMEOUT_MS,
     types: rawTextTypes,
-  });
+  };
+  const client = new pg.Client(config);
   client.on("error", () => undefined);
   await client.connect();
+
+  const cancelBackend = (query: pg.Query) => {
+    try {
+      const canceller = new pg.Client(config) as unknown as {
+        connection: pg.Client["connection"];
+        cancel(target: pg.Client, query: pg.Query): void;
+      };
+      canceller.connection.on("error", () => undefined);
+      canceller.cancel(client, query);
+      setTimeout(() => canceller.connection.stream.destroy(), CANCEL_LINGER_MS).unref();
+    } catch {
+      return;
+    }
+  };
 
   const execute = (text: string, values: (string | number)[] | undefined, rowCap: number) =>
     new Promise<PgResult[]>((resolve, reject) => {
       const collector = new ResultCollector(rowCap);
       const query = new pg.Query({ text, values, rowMode: "array" } as pg.QueryConfig);
       const guard = setTimeout(() => {
+        cancelBackend(query);
         client.connection.stream.destroy();
         reject(new Error("PostgreSQL did not answer in time"));
       }, ANSWER_GUARD_MS);
@@ -57,6 +75,12 @@ export const connectPg: PgConnect = async (credentials) => {
   return {
     query: (text, values) => execute(text, values, Infinity),
     script: (text, rowCap) => execute(text, undefined, rowCap),
-    end: () => client.end().catch(() => undefined),
+    end: async () => {
+      try {
+        await client.end();
+      } catch {
+        return;
+      }
+    },
   };
 };

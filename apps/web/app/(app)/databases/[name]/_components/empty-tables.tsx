@@ -9,7 +9,7 @@ export function EmptyTables({ name }: { name: string }) {
         <p className="font-medium">No tables yet</p>
         <p className="text-sm text-muted-foreground">
           This database has no tables yet. Create some in the{" "}
-          <Link href={`/databases/${name}/sql`} className="font-medium text-primary underline-offset-4 hover:underline">
+          <Link href={`/databases/${encodeURIComponent(name)}/sql`} className="font-medium text-primary underline-offset-4 hover:underline">
             SQL Editor
           </Link>{" "}
           tab.

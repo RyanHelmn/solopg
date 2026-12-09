@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@jest/globals";
 import { type RowFilter, type RowsQuery, buildRowsSql, parseFilters } from "./rows-sql.js";
 
-const base: RowsQuery = { schema: "public", table: "users", dir: "asc", filters: [], limit: 100, offset: 0 };
+const base: RowsQuery = { schema: "public", table: "users", dir: "asc", filters: [], primaryKey: [], limit: 100, offset: 0 };
 
 describe("buildRowsSql", () => {
   it("selects a page with one extra row to detect more", () => {
@@ -48,6 +48,29 @@ describe("buildRowsSql", () => {
   it("sorts in the requested direction", () => {
     expect(buildRowsSql({ ...base, sort: "name", dir: "desc" }).text).toContain('order by "name" desc limit');
     expect(buildRowsSql({ ...base, sort: "name" }).text).toContain('order by "name" asc limit');
+  });
+
+  it("orders by the primary key when no sort is chosen", () => {
+    expect(buildRowsSql({ ...base, primaryKey: ["tenant", "id"] }).text).toBe(
+      'select * from "public"."users" order by "tenant" asc, "id" asc limit $1 offset $2',
+    );
+  });
+
+  it("puts the chosen sort first and the primary key after it as tie-break", () => {
+    expect(buildRowsSql({ ...base, sort: "name", dir: "desc", primaryKey: ["id"] }).text).toContain(
+      'order by "name" desc, "id" asc limit',
+    );
+  });
+
+  it("does not repeat a key column that is already the sort column", () => {
+    expect(buildRowsSql({ ...base, sort: "tenant", primaryKey: ["tenant", "id"] }).text).toContain(
+      'order by "tenant" asc, "id" asc limit',
+    );
+    expect(buildRowsSql({ ...base, sort: "id", dir: "desc", primaryKey: ["id"] }).text).toContain('order by "id" desc limit');
+  });
+
+  it("quotes hostile key columns", () => {
+    expect(buildRowsSql({ ...base, primaryKey: ['i"d'] }).text).toContain('order by "i""d" asc');
   });
 
   it("quotes hostile names and keeps values out of the text", () => {

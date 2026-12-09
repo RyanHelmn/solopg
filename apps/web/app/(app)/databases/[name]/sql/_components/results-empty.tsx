@@ -5,7 +5,7 @@ export function ResultsEmpty() {
         <p>
           Write a query and press <kbd className="rounded border bg-muted px-1.5 py-0.5 font-sans text-xs">⌘/Ctrl ↵</kbd> to run it.
         </p>
-        <p className="text-xs">Each run is one transaction as this database&apos;s own user, and stops after 30 seconds.</p>
+        <p className="text-xs">Each run is one transaction as this database&apos;s own user. A statement that takes longer than 30 seconds is stopped.</p>
       </div>
     </div>
   );

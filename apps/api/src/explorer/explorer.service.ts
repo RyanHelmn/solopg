@@ -9,7 +9,6 @@ import { buildRowsSql, parseFilters } from "./rows-sql.js";
 const CREDENTIAL_TTL_MS = 5 * 60 * 1000;
 const AUTH_FAILURES = new Set(["28P01", "28000"]);
 const QUERY_ROW_CAP = 1000;
-const SETUP_HINT = "Run 'solopg setup-pooler' on the server if pooled connections have never worked.";
 
 const SCHEMA_SQL = `
 select n.nspname, c.relname,
@@ -34,6 +33,16 @@ from pg_catalog.pg_class c
 join pg_catalog.pg_namespace n on n.oid = c.relnamespace
 join pg_catalog.pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
 where n.nspname = $1 and c.relname = $2 and c.relkind in ('r', 'v', 'm', 'p', 'f')`;
+
+const PRIMARY_KEY_SQL = `
+select a.attname
+from pg_catalog.pg_class c
+join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+join pg_catalog.pg_constraint con on con.conrelid = c.oid and con.contype = 'p'
+cross join pg_catalog.unnest(con.conkey) with ordinality as k(attnum, ord)
+join pg_catalog.pg_attribute a on a.attrelid = c.oid and a.attnum = k.attnum
+where n.nspname = $1 and c.relname = $2
+order by k.ord`;
 
 const TYPES_SQL = `
 select oid::text, pg_catalog.format_type(oid, null)
@@ -62,7 +71,7 @@ export class ExplorerService {
   ) {}
 
   schema(name: string) {
-    return this.withSession(name, true, async (session) => {
+    return this.readSession(name, async (session) => {
       const [result] = await session.query(SCHEMA_SQL);
       const tables: Record<string, unknown>[] = [];
       let current: { schema: string; name: string; columns: unknown[] } | undefined;
@@ -96,7 +105,7 @@ export class ExplorerService {
     const offset = dto.offset === undefined ? 0 : Number(dto.offset);
     if (limit < 1 || limit > 500) throw new BadRequestException("limit must be a whole number from 1 to 500");
     const filters = parseFilters(dto.filters);
-    return this.withSession(name, true, async (session) => {
+    return this.readSession(name, async (session) => {
       const [known] = await session.query(COLUMNS_SQL, [dto.schema, dto.table]);
       if (!known.rows.length) {
         throw new BadRequestException(`Table ${dto.schema}.${dto.table} does not exist in database ${name}`);
@@ -107,22 +116,18 @@ export class ExplorerService {
           throw new BadRequestException(`Column ${column} does not exist in table ${dto.schema}.${dto.table}`);
         }
       }
+      const [keys] = await session.query(PRIMARY_KEY_SQL, [dto.schema, dto.table]);
       const { text, values } = buildRowsSql({
         schema: dto.schema,
         table: dto.table,
         sort: dto.sort,
         dir: dto.dir ?? "asc",
         filters,
+        primaryKey: keys.rows.map(([column]) => column!),
         limit,
         offset,
       });
-      let result: PgResult;
-      try {
-        [result] = await session.query(text, values);
-      } catch (error) {
-        if (isDatabaseError(error)) throw new BadRequestException(error.message);
-        throw error;
-      }
+      const [result] = await session.query(text, values);
       const [described] = await this.describe(session, [result]);
       return {
         columns: described.columns,
@@ -175,6 +180,13 @@ export class ExplorerService {
     return results.map((result) => ({ ...result, columns: columns(result.fields) }));
   }
 
+  private readSession<T>(name: string, work: (session: PgSession) => Promise<T>): Promise<T> {
+    return this.withSession(name, true, work).catch((error: unknown) => {
+      if (isDatabaseError(error)) throw new BadRequestException(error.message);
+      throw error;
+    });
+  }
+
   private async withSession<T>(
     name: string,
     readOnly: boolean,
@@ -182,8 +194,9 @@ export class ExplorerService {
   ): Promise<T> {
     const session = await this.open(name);
     try {
+      await session.query("set statement_timeout = 30000");
+      await session.query("set client_connection_check_interval = 1000");
       await session.query(readOnly ? "begin read only" : "begin");
-      await session.query("set local statement_timeout = 30000");
       const result = await work(session);
       await session.query("commit");
       return result;
@@ -206,19 +219,21 @@ export class ExplorerService {
         this.credentialCache.delete(name);
         return this.open(name, true);
       }
-      throw new BadRequestException(`Could not connect to database ${name}: ${message}. ${SETUP_HINT}`);
+      throw new BadRequestException(
+        `Could not connect to database ${name} as its own user on 127.0.0.1:${credentials.port}: ${message}.`,
+      );
     }
   }
 
   private async credentials(name: string, fresh: boolean): Promise<PgCredentials> {
     const cached = this.credentialCache.get(name);
     if (!fresh && cached && cached.expires > Date.now()) return cached.credentials;
-    const { databaseUrl } = parseConnectionUrls(await this.cli.run(["url", name]));
+    const { databaseUrl, directUrl } = parseConnectionUrls(await this.cli.run(["url", name]));
     const url = new URL(databaseUrl);
     const credentials = {
       user: decodeURIComponent(url.username),
       password: decodeURIComponent(url.password),
-      port: Number(url.port || 5432),
+      port: Number(new URL(directUrl).port || 5432),
       database: decodeURIComponent(url.pathname.slice(1)),
     };
     this.credentialCache.set(name, { credentials, expires: Date.now() + CREDENTIAL_TTL_MS });

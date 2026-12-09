@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from "@jest/globals";
 import { BadRequestException, type INestApplication } from "@nestjs/common";
 import request from "supertest";
-import { createTestApp } from "../testing/create-test-app.js";
+import { createTestApp, WEB_ORIGIN } from "../testing/create-test-app.js";
 import type { PgResult } from "./result-collector.js";
 
 type TestApp = Awaited<ReturnType<typeof createTestApp>>;
 
-const URLS = "DATABASE_URL=postgresql://shop:p%40ss@127.0.0.1:6432/shop?pgbouncer=true\nDIRECT_URL=postgresql://shop:p%40ss@db.example.test:5432/shop\n";
+const URLS = "DATABASE_URL=postgresql://shop:p%40ss@127.0.0.1:6432/shop?pgbouncer=true\nDIRECT_URL=postgresql://shop:p%40ss@db.example.test:5433/shop\n";
 
 const result = (over: Partial<PgResult>): PgResult => ({
   command: "SELECT",
@@ -45,7 +45,7 @@ describe("explorer routes", () => {
     await request(app.getHttpServer()).get("/databases/shop/explorer/schema").expect(200);
     expect(t.cli.run).toHaveBeenCalledTimes(1);
     expect(t.cli.run).toHaveBeenCalledWith(["url", "shop"]);
-    expect(t.pgConnect).toHaveBeenCalledWith({ user: "shop", password: "p@ss", port: 6432, database: "shop" });
+    expect(t.pgConnect).toHaveBeenCalledWith({ user: "shop", password: "p@ss", port: 5433, database: "shop" });
     expect(t.pgSession.end).toHaveBeenCalledTimes(2);
   });
 
@@ -54,6 +54,30 @@ describe("explorer routes", () => {
     const out = await createTestApp(false);
     await request(out.app.getHttpServer()).get("/databases/shop/explorer/schema").expect(401);
     await out.app.close();
+  });
+
+  it("rejects the arbitrary-SQL route when signed out and never connects", async () => {
+    const out = await createTestApp(false);
+    await request(out.app.getHttpServer()).post("/databases/shop/explorer/query").send({ sql: "select 1" }).expect(401);
+    expect(out.cli.run).not.toHaveBeenCalled();
+    expect(out.pgConnect).not.toHaveBeenCalled();
+    await out.app.close();
+  });
+
+  it("rejects the arbitrary-SQL route from a foreign origin and never connects", async () => {
+    const res = await request(app.getHttpServer())
+      .post("/databases/shop/explorer/query")
+      .set("Origin", "https://evil.example")
+      .send({ sql: "select 1" })
+      .expect(403);
+    expect(res.body.message).toBe("origin not allowed");
+    expect(t.pgConnect).not.toHaveBeenCalled();
+    t.pgSession.script.mockResolvedValue([]);
+    await request(app.getHttpServer())
+      .post("/databases/shop/explorer/query")
+      .set("Origin", WEB_ORIGIN)
+      .send({ sql: "select 1" })
+      .expect(200);
   });
 
   it("passes the CLI error for an unregistered database through", async () => {
@@ -70,10 +94,10 @@ describe("explorer routes", () => {
   });
 
   it("explains a connection failure without leaking the password", async () => {
-    t.pgConnect.mockRejectedValue(new Error("connect ECONNREFUSED 127.0.0.1:6432"));
+    t.pgConnect.mockRejectedValue(new Error("connect ECONNREFUSED 127.0.0.1:5433"));
     const res = await request(app.getHttpServer()).get("/databases/shop/explorer/schema").expect(400);
     expect(res.body.message).toBe(
-      "Could not connect to database shop: connect ECONNREFUSED 127.0.0.1:6432. Run 'solopg setup-pooler' on the server if pooled connections have never worked.",
+      "Could not connect to database shop as its own user on 127.0.0.1:5433: connect ECONNREFUSED 127.0.0.1:5433.",
     );
     expect(JSON.stringify(res.body)).not.toContain("p@ss");
   });
@@ -81,6 +105,7 @@ describe("explorer routes", () => {
   describe("GET schema", () => {
     it("groups catalog rows into tables with columns", async () => {
       t.pgSession.query
+        .mockResolvedValueOnce([result({})])
         .mockResolvedValueOnce([result({})])
         .mockResolvedValueOnce([result({})])
         .mockResolvedValueOnce([
@@ -115,23 +140,42 @@ describe("explorer routes", () => {
           },
         ],
       });
-      expect(sqlOf(t).slice(0, 2)).toEqual(["begin read only", "set local statement_timeout = 30000"]);
+      expect(sqlOf(t).slice(0, 4)).toEqual([
+        "set statement_timeout = 30000",
+        "set client_connection_check_interval = 1000",
+        "begin read only",
+        expect.stringContaining("pg_catalog.pg_class"),
+      ]);
       expect(sqlOf(t).at(-1)).toBe("commit");
+    });
+  });
+
+  describe("GET schema errors", () => {
+    it("answers a PostgreSQL error from the catalog query with a 400, not a 500", async () => {
+      t.pgSession.query
+        .mockResolvedValueOnce([result({})])
+        .mockResolvedValueOnce([result({})])
+        .mockResolvedValueOnce([result({})])
+        .mockRejectedValueOnce(Object.assign(new Error("canceling statement due to statement timeout"), { severity: "ERROR" }));
+      const res = await request(app.getHttpServer()).get("/databases/shop/explorer/schema").expect(400);
+      expect(res.body.message).toBe("canceling statement due to statement timeout");
     });
   });
 
   describe("GET rows", () => {
     const route = "/databases/shop/explorer/rows";
 
-    function catalogHas(...columns: string[]) {
+    function catalogHas(columns: string[], keys?: string[]) {
       t.pgSession.query
         .mockResolvedValueOnce([result({})])
         .mockResolvedValueOnce([result({})])
+        .mockResolvedValueOnce([result({})])
         .mockResolvedValueOnce([result({ rows: columns.map((c) => [c]) })]);
+      if (keys) t.pgSession.query.mockResolvedValueOnce([result({ rows: keys.map((c) => [c]) })]);
     }
 
     it("returns a page, the column types and hasMore", async () => {
-      catalogHas("id", "name");
+      catalogHas(["id", "name"], ["id"]);
       t.pgSession.query
         .mockResolvedValueOnce([result({ fields: idName, rows: [["1", "a"], ["2", null], ["3", "c"]] })])
         .mockResolvedValueOnce([typeLookup]);
@@ -151,21 +195,39 @@ describe("explorer routes", () => {
       expect(t.pgSession.query).toHaveBeenCalledWith(expect.stringContaining("pg_catalog.pg_attribute"), ["public", "users"]);
     });
 
+    it("orders by the primary key read from the catalog", async () => {
+      catalogHas(["id", "name"], ["id"]);
+      t.pgSession.query.mockResolvedValueOnce([result({})]);
+      await request(app.getHttpServer()).get(`${route}?schema=public&table=users&sort=name`).expect(200);
+      expect(t.pgSession.query).toHaveBeenCalledWith(expect.stringContaining("pg_catalog.pg_constraint"), ["public", "users"]);
+      expect(t.pgSession.query).toHaveBeenCalledWith(
+        'select * from "public"."users" order by "name" asc, "id" asc limit $1 offset $2',
+        [101, 0],
+      );
+    });
+
+    it("answers a PostgreSQL error from the session setup with a 400", async () => {
+      t.pgSession.query.mockRejectedValueOnce(Object.assign(new Error("permission denied"), { severity: "FATAL" }));
+      const res = await request(app.getHttpServer()).get(`${route}?schema=public&table=users`).expect(400);
+      expect(res.body.message).toBe("permission denied");
+      expect(t.pgSession.end).toHaveBeenCalledTimes(1);
+    });
+
     it("defaults to 100 rows from offset 0", async () => {
-      catalogHas("id");
+      catalogHas(["id"], []);
       t.pgSession.query.mockResolvedValueOnce([result({})]);
       await request(app.getHttpServer()).get(`${route}?schema=public&table=users`).expect(200);
       expect(t.pgSession.query).toHaveBeenCalledWith('select * from "public"."users" limit $1 offset $2', [101, 0]);
     });
 
     it("rejects tables and columns that are not in the catalog", async () => {
-      t.pgSession.query.mockResolvedValueOnce([result({})]).mockResolvedValueOnce([result({})]).mockResolvedValueOnce([result({})]);
+      t.pgSession.query.mockResolvedValue([result({})]);
       const missing = await request(app.getHttpServer()).get(`${route}?schema=public&table=nope`).expect(400);
       expect(missing.body.message).toBe("Table public.nope does not exist in database shop");
-      catalogHas("id");
+      catalogHas(["id"]);
       const sort = await request(app.getHttpServer()).get(`${route}?schema=public&table=users&sort=${encodeURIComponent('id"; --')}`).expect(400);
       expect(sort.body.message).toContain("does not exist in table public.users");
-      catalogHas("id");
+      catalogHas(["id"]);
       const filters = encodeURIComponent(JSON.stringify([{ column: "ghost", op: "null" }]));
       await request(app.getHttpServer()).get(`${route}?schema=public&table=users&filters=${filters}`).expect(400);
       expect(sqlOf(t).some((sql) => sql.startsWith("select *"))).toBe(false);
@@ -184,7 +246,7 @@ describe("explorer routes", () => {
     });
 
     it("turns a PostgreSQL error from the filter into a 400", async () => {
-      catalogHas("id");
+      catalogHas(["id"], []);
       t.pgSession.query.mockRejectedValueOnce(Object.assign(new Error('invalid input syntax for type integer: "x"'), { severity: "ERROR" }));
       const filters = encodeURIComponent(JSON.stringify([{ column: "id", op: "eq", value: "x" }]));
       const res = await request(app.getHttpServer()).get(`${route}?schema=public&table=users&filters=${filters}`).expect(400);
@@ -197,7 +259,7 @@ describe("explorer routes", () => {
     const route = "/databases/shop/explorer/query";
 
     it("returns one entry per statement with type names, committing the work", async () => {
-      t.pgSession.query.mockResolvedValueOnce([result({})]).mockResolvedValueOnce([result({})]).mockResolvedValueOnce([typeLookup]).mockResolvedValueOnce([result({})]);
+      t.pgSession.query.mockResolvedValueOnce([result({})]).mockResolvedValueOnce([result({})]).mockResolvedValueOnce([result({})]).mockResolvedValueOnce([typeLookup]).mockResolvedValueOnce([result({})]);
       t.pgSession.script.mockResolvedValue([
         result({ command: "UPDATE", rowCount: 2000, fields: idName, rows: [["1", "a"]], truncated: true }),
         result({ command: "CREATE", rowCount: null }),
@@ -210,13 +272,17 @@ describe("explorer routes", () => {
       ]);
       expect(typeof res.body.durationMs).toBe("number");
       expect(t.pgSession.script).toHaveBeenCalledWith("update t set a=1 returning *; create table z()", 1000);
-      expect(sqlOf(t)[0]).toBe("begin");
+      expect(sqlOf(t).slice(0, 3)).toEqual([
+        "set statement_timeout = 30000",
+        "set client_connection_check_interval = 1000",
+        "begin",
+      ]);
       expect(sqlOf(t).at(-1)).toBe("commit");
     });
 
     it("falls back to the OID when a type cannot be resolved", async () => {
       t.pgSession.script.mockResolvedValue([result({ fields: [{ name: "x", dataTypeID: 99999 }] })]);
-      t.pgSession.query.mockResolvedValueOnce([result({})]).mockResolvedValueOnce([result({})]).mockResolvedValueOnce([result({})]);
+      t.pgSession.query.mockResolvedValueOnce([result({})]).mockResolvedValueOnce([result({})]).mockResolvedValueOnce([result({})]).mockResolvedValueOnce([result({})]);
       const res = await request(app.getHttpServer()).post(route).send({ sql: "select 1" }).expect(200);
       expect(res.body.results[0].columns).toEqual([{ name: "x", type: "99999" }]);
     });

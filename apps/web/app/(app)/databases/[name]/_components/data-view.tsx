@@ -9,9 +9,9 @@ import type { SchemaTable, Sort } from "../_lib/types";
 import { DataGrid } from "./data-grid";
 import { RowsSkeleton } from "./rows-skeleton";
 
-type Props = { table: SchemaTable; sort: Sort | null; filtered: boolean; onSort: (column: string) => void; state: TableRows };
+type Props = { table: SchemaTable; sort: Sort | null; filtered: boolean; onSort: (column: string) => void; state: TableRows; resetKey: string };
 
-export function DataView({ table, sort, filtered, onSort, state }: Props) {
+export function DataView({ table, sort, filtered, onSort, state, resetKey }: Props) {
   const { query, columns, rows } = state;
   const { hasNextPage, isFetching, isError, fetchNextPage } = query;
   const loadMore = useCallback(() => {
@@ -36,6 +36,8 @@ export function DataView({ table, sort, filtered, onSort, state }: Props) {
               onSort={onSort}
               onEndReached={loadMore}
               loadingMore={query.isFetchingNextPage}
+              hasMore={query.hasNextPage}
+              resetKey={resetKey}
               emptyMessage={filtered ? "No rows match these filters." : "This table has no rows."}
               ariaLabel={`Rows of ${table.schema}.${table.name}`}
             />

@@ -3,10 +3,17 @@ function key(name: string) {
 }
 
 export function loadDraft(name: string) {
-  return typeof window === "undefined" ? "" : (localStorage.getItem(key(name)) ?? "");
+  if (typeof window === "undefined") return "";
+  try {
+    return localStorage.getItem(key(name)) ?? "";
+  } catch {
+    return "";
+  }
 }
 
 export function saveDraft(name: string, doc: string) {
-  if (doc === "") localStorage.removeItem(key(name));
-  else localStorage.setItem(key(name), doc);
+  try {
+    if (doc === "") localStorage.removeItem(key(name));
+    else localStorage.setItem(key(name), doc);
+  } catch {}
 }

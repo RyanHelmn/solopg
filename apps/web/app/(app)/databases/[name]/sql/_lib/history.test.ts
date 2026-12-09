@@ -1,9 +1,10 @@
-import { beforeEach, expect, it } from "vitest";
-import { HISTORY_LIMIT, addHistory, clearHistory, parseHistory, readHistoryRaw } from "./history";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { HISTORY_LIMIT, HISTORY_SQL_MAX, addHistory, clearHistory, parseHistory, readHistoryRaw } from "./history";
 
 const read = (name: string) => parseHistory(readHistoryRaw(name));
 
 beforeEach(() => localStorage.clear());
+afterEach(() => vi.restoreAllMocks());
 
 it("adds newest first and records failures", () => {
   addHistory("shop", "select 1", false, 1);
@@ -45,4 +46,22 @@ it("ignores blank queries and corrupt storage", () => {
   expect(read("shop")).toEqual([]);
   localStorage.setItem("solopg:sql-history:shop", "{nope");
   expect(read("shop")).toEqual([]);
+});
+
+it("does not record queries longer than the cap", () => {
+  addHistory("shop", "x".repeat(HISTORY_SQL_MAX), false, 1);
+  addHistory("shop", "x".repeat(HISTORY_SQL_MAX + 1), false, 2);
+  expect(read("shop")).toHaveLength(1);
+});
+
+it("survives storage that throws", () => {
+  vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+    throw new Error("blocked");
+  });
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new Error("full");
+  });
+  expect(() => addHistory("shop", "select 1", false, 1)).not.toThrow();
+  expect(read("shop")).toEqual([]);
+  expect(() => clearHistory("shop")).not.toThrow();
 });

@@ -14,7 +14,7 @@ function announcement(outcome: RunOutcome | null) {
   return `Run failed: ${outcome.message}`;
 }
 
-export function ResultsPane({ outcome, running }: { outcome: RunOutcome | null; running: boolean }) {
+export function ResultsPane({ outcome, runId, running }: { outcome: RunOutcome | null; runId: number; running: boolean }) {
   return (
     <section aria-label="Results" aria-busy={running} className="h-full min-h-0">
       <p aria-live="polite" className="sr-only">
@@ -22,7 +22,7 @@ export function ResultsPane({ outcome, running }: { outcome: RunOutcome | null; 
       </p>
       <div className={cn("h-full min-h-0 overflow-auto transition-opacity", running && "opacity-60")}>
         {outcome === null && <ResultsEmpty />}
-        {outcome?.kind === "results" && <ResultTabs results={outcome.results} durationMs={outcome.durationMs} />}
+        {outcome?.kind === "results" && <ResultTabs key={runId} results={outcome.results} durationMs={outcome.durationMs} />}
         {outcome?.kind === "sql-error" && (
           <ErrorPanel
             message={outcome.error.message}

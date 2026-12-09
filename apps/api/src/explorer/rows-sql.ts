@@ -16,6 +16,7 @@ export interface RowsQuery {
   sort?: string;
   dir: "asc" | "desc";
   filters: RowFilter[];
+  primaryKey: string[];
   limit: number;
   offset: number;
 }
@@ -75,7 +76,9 @@ export function buildRowsSql(query: RowsQuery): { text: string; values: (string 
   values.push(query.limit + 1, query.offset);
   const parts = [`select * from ${pg.escapeIdentifier(query.schema)}.${pg.escapeIdentifier(query.table)}`];
   if (conditions.length) parts.push(`where ${conditions.join(" and ")}`);
-  if (query.sort) parts.push(`order by ${pg.escapeIdentifier(query.sort)} ${query.dir === "desc" ? "desc" : "asc"}`);
+  const ordering = query.primaryKey.filter((column) => column !== query.sort).map((column) => `${pg.escapeIdentifier(column)} asc`);
+  if (query.sort) ordering.unshift(`${pg.escapeIdentifier(query.sort)} ${query.dir === "desc" ? "desc" : "asc"}`);
+  if (ordering.length) parts.push(`order by ${ordering.join(", ")}`);
   parts.push(`limit $${values.length - 1} offset $${values.length}`);
   return { text: parts.join(" "), values };
 }

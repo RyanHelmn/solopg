@@ -21,7 +21,9 @@ export function TablesView({ name }: { name: string }) {
   }
   if (isPending) return <TablesSkeleton />;
   if (data.tables.length === 0) return <EmptyTables name={name} />;
-  const selected = data.tables.find((table) => tableKey(table) === params.table) ?? data.tables[0];
+  const match = data.tables.find((table) => tableKey(table) === params.table);
+  const selected = match ?? data.tables[0];
+  const effective = match ? params : { ...params, sort: null, filters: [] };
   return (
     <div className="flex h-full min-h-0">
       <aside className="w-56 shrink-0 border-r">
@@ -32,7 +34,7 @@ export function TablesView({ name }: { name: string }) {
         />
       </aside>
       <section aria-label="Table" className="flex min-w-0 flex-1 flex-col">
-        <TablePane key={tableKey(selected)} name={name} table={selected} />
+        <TablePane key={tableKey(selected)} name={name} table={selected} params={effective} />
       </section>
     </div>
   );

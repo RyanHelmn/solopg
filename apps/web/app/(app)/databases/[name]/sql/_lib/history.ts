@@ -1,6 +1,7 @@
 import type { HistoryEntry } from "./types";
 
 export const HISTORY_LIMIT = 50;
+export const HISTORY_SQL_MAX = 10_000;
 
 const listeners = new Set<() => void>();
 
@@ -9,7 +10,11 @@ function key(name: string) {
 }
 
 export function readHistoryRaw(name: string) {
-  return localStorage.getItem(key(name));
+  try {
+    return localStorage.getItem(key(name));
+  } catch {
+    return null;
+  }
 }
 
 export function parseHistory(raw: string | null): HistoryEntry[] {
@@ -27,14 +32,16 @@ export function parseHistory(raw: string | null): HistoryEntry[] {
 }
 
 function write(name: string, entries: HistoryEntry[]) {
-  if (entries.length === 0) localStorage.removeItem(key(name));
-  else localStorage.setItem(key(name), JSON.stringify(entries));
+  try {
+    if (entries.length === 0) localStorage.removeItem(key(name));
+    else localStorage.setItem(key(name), JSON.stringify(entries));
+  } catch {}
   listeners.forEach((listener) => listener());
 }
 
 export function addHistory(name: string, sql: string, failed: boolean, ranAt = Date.now()) {
   const trimmed = sql.trim();
-  if (!trimmed) return;
+  if (!trimmed || trimmed.length > HISTORY_SQL_MAX) return;
   const rest = parseHistory(readHistoryRaw(name)).filter((entry) => entry.sql !== trimmed);
   write(name, [{ sql: trimmed, ranAt, failed }, ...rest].slice(0, HISTORY_LIMIT));
 }

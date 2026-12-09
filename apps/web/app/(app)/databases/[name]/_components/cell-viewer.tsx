@@ -4,16 +4,12 @@ import { XIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { isJsonType } from "../_lib/column-types";
+import { formatJsonText } from "../_lib/json-format";
 import type { Cell, Column } from "../_lib/types";
 import { CopyValueButton } from "./copy-value-button";
 
 function displayValue(column: Column, value: string) {
-  if (!isJsonType(column.type)) return value;
-  try {
-    return JSON.stringify(JSON.parse(value), null, 2);
-  } catch {
-    return value;
-  }
+  return isJsonType(column.type) ? formatJsonText(value) : value;
 }
 
 export function CellViewer({ column, value, onClose }: { column: Column; value: Cell; onClose: () => void }) {

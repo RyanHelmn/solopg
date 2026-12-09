@@ -41,8 +41,9 @@ const column = (name: string, type = "text") => ({ name, type });
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
 function setup(queryResponse: () => Response) {
+  const responses = { current: queryResponse };
   const fetchMock = vi.fn<typeof fetch>(async (input) =>
-    String(input).includes("/explorer/schema") ? json({ tables: [] }) : queryResponse(),
+    String(input).includes("/explorer/schema") ? json({ tables: [] }) : responses.current(),
   );
   vi.stubGlobal("fetch", fetchMock);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -53,7 +54,7 @@ function setup(queryResponse: () => Response) {
     </QueryClientProvider>,
   );
   const queryCalls = () => fetchMock.mock.calls.filter(([input]) => String(input).endsWith("/explorer/query"));
-  return { queryCalls, invalidate };
+  return { queryCalls, invalidate, respondWith: (next: () => Response) => (responses.current = next) };
 }
 
 async function type(sql: string) {
@@ -100,7 +101,7 @@ it("sends the SQL to the query route and shows the grid with status", async () =
   expect(localStorage.getItem("solopg:sql-draft:shop")).toBe("select id from orders");
 });
 
-it("shows one tab per statement and invalidates the schema after DDL", async () => {
+it("shows one tab per statement and invalidates the explorer cache after DDL", async () => {
   const { invalidate } = setup(() =>
     json({
       results: [
@@ -117,7 +118,7 @@ it("shows one tab per statement and invalidates the schema after DDL", async () 
   await userEvent.click(screen.getByRole("tab", { name: "SELECT 2" }));
   expect(await screen.findByRole("grid")).toBeInTheDocument();
   expect(screen.getByText("1.2 s")).toBeInTheDocument();
-  expect(invalidate).toHaveBeenCalledWith({ queryKey: ["explorer", "shop", "schema"] });
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: ["explorer", "shop"] });
 });
 
 it("shows an SQL error with detail, hint and line and column, and marks the editor", async () => {
@@ -159,4 +160,19 @@ it("records history and clears it", async () => {
   expect(await screen.findByText("select 1")).toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Clear history" }));
   await waitFor(() => expect(screen.getByText("Queries you run appear here.")).toBeInTheDocument());
+});
+
+it("shows the first tab again when a later run has fewer statements", async () => {
+  const statement = (command: string) => ({ command, rowCount: null, columns: [], rows: [], truncated: false });
+  const { respondWith } = setup(() =>
+    json({ results: ["ONE", "TWO", "THREE", "FOUR"].map(statement), durationMs: 1 }),
+  );
+  await type("select 1");
+  await userEvent.click(screen.getByRole("button", { name: "Run" }));
+  await userEvent.click(await screen.findByRole("tab", { name: "FOUR" }));
+  expect(screen.getByText("FOUR done")).toBeInTheDocument();
+  respondWith(() => json({ results: ["ALPHA", "BETA"].map(statement), durationMs: 1 }));
+  await userEvent.click(screen.getByRole("button", { name: "Run" }));
+  expect(await screen.findByRole("tab", { name: "ALPHA" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByText("ALPHA done")).toBeInTheDocument();
 });

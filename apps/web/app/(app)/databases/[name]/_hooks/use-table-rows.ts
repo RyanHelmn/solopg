@@ -21,10 +21,11 @@ function rowsPath(name: string, table: SchemaTable, sort: Sort | null, filters: 
   return `/databases/${encodeURIComponent(name)}/explorer/rows?${params}`;
 }
 
-export function useTableRows(name: string, table: SchemaTable, sort: Sort | null, filters: Filter[]) {
+export function useTableRows(name: string, table: SchemaTable, sort: Sort | null, filters: Filter[], enabled: boolean) {
   const query = useInfiniteQuery({
     queryKey: ["explorer", name, "rows", table.schema, table.name, sort, filters],
     queryFn: ({ pageParam }) => api<RowsPage>(rowsPath(name, table, sort, filters, pageParam)),
+    enabled,
     initialPageParam: 0,
     getNextPageParam: (last, pages) => (last.hasMore ? pages.length * PAGE_SIZE : undefined),
     placeholderData: (previous, previousQuery) =>

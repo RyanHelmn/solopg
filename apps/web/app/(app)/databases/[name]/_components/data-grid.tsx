@@ -18,6 +18,8 @@ type Props = {
   onSort?: (column: string) => void;
   onEndReached?: () => void;
   loadingMore?: boolean;
+  hasMore?: boolean;
+  resetKey?: string | number;
   emptyMessage?: string;
   ariaLabel: string;
 };
@@ -27,11 +29,11 @@ const END_THRESHOLD = 20;
 const PAGE_STEP = 10;
 
 export function DataGrid(props: Props) {
-  const key = props.columns.map((column) => `${column.name}:${column.type}`).join("\n");
+  const key = `${props.resetKey ?? ""}\n${props.columns.map((column) => `${column.name}:${column.type}`).join("\n")}`;
   return <Grid key={key} {...props} />;
 }
 
-function Grid({ columns, rows, sort = null, onSort, onEndReached, loadingMore = false, emptyMessage = "No rows", ariaLabel }: Props) {
+function Grid({ columns, rows, sort = null, onSort, onEndReached, loadingMore = false, hasMore = false, emptyMessage = "No rows", ariaLabel }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const gridId = useId();
   const [selected, setSelected] = useState<Position | null>(null);
@@ -68,7 +70,7 @@ function Grid({ columns, rows, sort = null, onSort, onEndReached, loadingMore = 
 
   useEffect(() => {
     if (rows.length > 0 && lastIndex >= rows.length - END_THRESHOLD) onEndReached?.();
-  }, [lastIndex, rows.length, loadingMore, onEndReached]);
+  }, [lastIndex, rows.length, onEndReached]);
 
   const cellId = (row: number, col: number) => `${gridId}-r${row}-c${col}`;
   const active = selected && selected.row < rows.length && selected.col < columns.length ? selected : null;
@@ -123,7 +125,7 @@ function Grid({ columns, rows, sort = null, onSort, onEndReached, loadingMore = 
         ref={scrollRef}
         role="grid"
         aria-label={ariaLabel}
-        aria-rowcount={rows.length + 1}
+        aria-rowcount={hasMore ? -1 : rows.length + 1}
         aria-colcount={columns.length + 1}
         aria-activedescendant={active ? cellId(active.row, active.col) : undefined}
         tabIndex={0}

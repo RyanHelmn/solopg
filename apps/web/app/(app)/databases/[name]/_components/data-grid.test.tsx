@@ -63,3 +63,34 @@ it("asks for more rows near the end and shows when it is loading", async () => {
   await waitFor(() => expect(onEndReached).toHaveBeenCalled());
   expect(screen.getByRole("status")).toHaveTextContent("Loading more rows");
 });
+
+it("closes the viewer and clears the selection when the reset key changes", async () => {
+  const { rerender } = render(<DataGrid columns={columns} rows={rows} resetKey="a" ariaLabel="Rows" />);
+  await userEvent.click(await screen.findByText("Ada"));
+  expect(screen.getByRole("complementary", { name: "Value of name" })).toBeInTheDocument();
+  rerender(<DataGrid columns={columns} rows={rows} resetKey="b" ariaLabel="Rows" />);
+  expect(screen.queryByRole("complementary")).not.toBeInTheDocument();
+  expect(screen.getByRole("grid", { name: "Rows" })).not.toHaveAttribute("aria-activedescendant");
+});
+
+it("keeps the viewer open when more rows are appended", async () => {
+  const { rerender } = render(<DataGrid columns={columns} rows={rows} resetKey="a" ariaLabel="Rows" />);
+  await userEvent.click(await screen.findByText("Ada"));
+  rerender(<DataGrid columns={columns} rows={[...rows, ["3", "Bo", null]]} resetKey="a" ariaLabel="Rows" />);
+  expect(screen.getByRole("complementary", { name: "Value of name" })).toBeInTheDocument();
+});
+
+it("reports an unknown row count while more pages exist", () => {
+  const { rerender } = render(<DataGrid columns={columns} rows={rows} hasMore ariaLabel="Rows" />);
+  expect(screen.getByRole("grid")).toHaveAttribute("aria-rowcount", "-1");
+  rerender(<DataGrid columns={columns} rows={rows} ariaLabel="Rows" />);
+  expect(screen.getByRole("grid")).toHaveAttribute("aria-rowcount", "3");
+});
+
+it("shows JSON text without altering numbers", async () => {
+  render(<DataGrid columns={columns} rows={[["1", "x", '{"id": 12345678901234567890, "p": 1.10}']]} ariaLabel="Rows" />);
+  await userEvent.click(await screen.findByText(/12345678901234567890/));
+  expect(screen.getByRole("complementary").querySelector("pre")?.textContent).toBe(
+    '{\n  "id": 12345678901234567890,\n  "p": 1.10\n}',
+  );
+});

@@ -19,7 +19,7 @@ export function DatabaseRow({ database, hasBranches, canExpose }: Props) {
       </div>
       <div className="flex gap-2">
         <Button asChild size="sm">
-          <Link href={`/databases/${name}/tables`} aria-label={`Open ${name}`}>
+          <Link href={`/databases/${encodeURIComponent(name)}/tables`} aria-label={`Open ${name}`}>
             <TableIcon aria-hidden />
             Open
           </Link>

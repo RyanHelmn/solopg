@@ -1,0 +1,167 @@
+#!/bin/bash
+set -euo pipefail
+# shellcheck source=/dev/null
+. "$(dirname "$(readlink -f "$0")")/lib"
+usage() { echo "usage: solopg import <name> [--refresh] [--yes]  (the source connection string is read from standard input)"; exit 1; }
+NAME="${1:-}"
+[ -n "$NAME" ] || usage
+REFRESH=0; YES=0; MODE=run
+for a in "${@:2}"; do case "$a" in --refresh) REFRESH=1 ;; --yes) YES=1 ;; --start) MODE=start ;; --job) MODE=job ;; *) echo "unknown option $a"; exit 1 ;; esac; done
+valid_name "$NAME"
+refuse_protected "$NAME"
+need_root
+cd /tmp
+JOBS=/var/lib/solopg/import
+install -d -m 700 /var/lib/solopg "$JOBS"
+WORK=
+finish() {
+  local r=$?
+  [ -z "$WORK" ] || rm -rf "$WORK"
+  if [ $MODE = job ]; then rm -f "$JOBS/$NAME.url"; fi
+  if [ $MODE = job ]; then if [ $r = 0 ]; then echo "result=ok"; else echo "result=failed"; fi; fi
+}
+trap finish EXIT
+if [ $MODE != run ]; then
+  exec 9>"$JOBS/$NAME.lock"
+  # ordering: --start holds the lock until it exits, so the job waits for it here
+  if [ $MODE = job ]; then flock -w 60 9; else flock -n 9; fi || { echo "an import into $NAME is already running: nothing done"; exit 1; }
+fi
+if [ $MODE = start ] && [ -e "$JOBS/$NAME.url" ]; then
+  [ -n "$(find "$JOBS/$NAME.url" -mmin +1)" ] || { echo "an import into $NAME is already starting: nothing done"; exit 1; }
+  rm -f "$JOBS/$NAME.url"
+fi
+if [ $MODE = job ]; then
+  exec >"$JOBS/$NAME.log" 2>&1
+  SRC=$(cat "$JOBS/$NAME.url"); rm -f "$JOBS/$NAME.url"
+elif [ -t 0 ]; then
+  read -rsp "Paste the source connection string and press Enter: " SRC; echo
+else
+  IFS= read -r SRC || true
+fi
+
+RE='^postgres(ql)?://([^:@/?]+)(:([^@/?]*))?@([A-Za-z0-9.-]+)(:([0-9]{1,5}))?/([^/?]+)(\?(.*))?$'
+if [[ "$SRC" =~ %([^0-9A-Fa-f]|[0-9A-Fa-f]?$|[0-9A-Fa-f][^0-9A-Fa-f]|00) ]]; then echo "that connection string has a % that is not part of a valid escape such as %40: nothing done"; exit 1; fi
+[[ "$SRC" =~ $RE ]] || { echo "that is not a connection string Solopg can use: it must look like postgres://user:password@host:port/database. Nothing done"; exit 1; }
+dec() { local v=${1//\\/\\\\}; printf '%b' "${v//%/\\x}"; }
+S_USER=$(dec "${BASH_REMATCH[2]}"); S_PW=$(dec "${BASH_REMATCH[4]}"); S_HOST=${BASH_REMATCH[5]}; S_PORT=${BASH_REMATCH[7]:-5432}; S_DB=$(dec "${BASH_REMATCH[8]}")
+S_SSL=require; S_CB=prefer; S_OPT=
+IFS='&' read -ra PARAMS <<<"${BASH_REMATCH[10]}"
+for p in "${PARAMS[@]}"; do
+  k=${p%%=*}; v=$(dec "${p#*=}")
+  case "$k" in
+    sslmode) [[ "$v" =~ ^[a-z-]+$ ]] || { echo "the sslmode in that connection string is not valid: nothing done"; exit 1; }; S_SSL=$v ;;
+    channel_binding) [[ "$v" =~ ^[a-z]+$ ]] || { echo "the channel_binding in that connection string is not valid: nothing done"; exit 1; }; S_CB=$v ;;
+    options) S_OPT=$v ;;
+    *) if [[ "$k" =~ ^[a-z_]+$ ]]; then echo "ignoring the connection option $k"; fi ;;
+  esac
+done
+[[ "$S_HOST" != *-pooler* ]] || { echo "that is Neon's pooled connection string: remove -pooler from the hostname. Nothing done"; exit 1; }
+if [[ "$S_HOST" == *pooler.supabase.com ]] && [ "$S_PORT" = 6543 ]; then echo "that is Supabase's transaction pooler: use the direct connection string or the session pooler (port 5432). Nothing done"; exit 1; fi
+src() { PGHOST=$S_HOST PGPORT=$S_PORT PGUSER=$S_USER PGPASSWORD=$S_PW PGDATABASE=$S_DB PGSSLMODE=$S_SSL PGCHANNELBINDING=$S_CB PGOPTIONS=$S_OPT PGCONNECT_TIMEOUT=15 PGPASSFILE=/dev/null PGSERVICEFILE=/dev/null PGSYSCONFDIR=/nonexistent PGSSLCERT=/nonexistent PGSSLKEY=/nonexistent "$@"; }
+
+HAVE_DB=$(P -c "select 1 from pg_database where datname='$NAME'")
+HAVE_ROLE=$(P -c "select 1 from pg_roles where rolname='$NAME'")
+if [ $REFRESH = 1 ]; then
+  registered "$NAME"
+  if [ $MODE = start ] && [ $YES = 0 ]; then echo "--refresh wipes $NAME before copying: add --yes to confirm. Nothing done"; exit 1; fi
+else
+  [ -z "$HAVE_DB" ] || { echo "database $NAME already exists here: nothing done (use --refresh to wipe and re-copy it)"; exit 1; }
+  [ -z "$HAVE_ROLE" ] || { echo "user $NAME already exists here: nothing done"; exit 1; }
+fi
+VER=$(src "$B"/psql -XAtc 'show server_version_num') || { echo "could not connect to the source database: check the connection string (a source without TLS needs ?sslmode=disable at the end). Nothing done"; exit 1; }
+[[ "$VER" =~ ^[0-9]+$ ]] || { echo "the source did not answer like a PostgreSQL server: nothing done"; exit 1; }
+MINE=$(P -c 'show server_version_num')
+[ $((VER / 10000)) -le $((MINE / 10000)) ] || { echo "the source runs PostgreSQL $((VER / 10000)), newer than this server's $((MINE / 10000)): it cannot be copied here. Nothing done"; exit 1; }
+echo "source: PostgreSQL $((VER / 10000))"
+HOSTED=" neon neon_utils pg_session_jwt pg_graphql supabase_vault pg_net pgsodium pgjwt wrappers pg_tle pg_cron supautils "
+EXTS=(); SKIP_EXTS=
+while read -r e s; do
+  [ -n "$e" ] || continue
+  valid_ext "$e"
+  [[ "$s" =~ ^[a-z_][a-z0-9_]{0,62}$ ]] || { echo "extension $e lives in a schema whose name Solopg cannot handle: nothing done"; exit 1; }
+  if [[ "$HOSTED" == *" $e "* ]]; then SKIP_EXTS="$SKIP_EXTS $e"; continue; fi
+  TPL=$(safe_query template1 "select 1 from pg_extension where extname = '$e'")
+  [ -z "$TPL" ] || continue
+  HERE=$(P -c "select 1 from pg_available_extensions where name='$e'")
+  [ -n "$HERE" ] || { echo "extension '$e' is used by the source but not installed on this server: nothing done"; exit 1; }
+  OK=$(P -c "select 1 from pg_available_extension_versions where name = '$e' and (trusted or name in ($EXT_FIXED)) limit 1")
+  [ -n "$OK" ] || { echo "extension '$e' is used by the source, and it is not one Solopg switches on: a server administrator can copy this database by hand. Nothing done"; exit 1; }
+  EXTS+=("$e $s")
+done < <(src "$B"/psql -XAtF ' ' -c "select e.extname, n.nspname from pg_extension e join pg_namespace n on n.oid = e.extnamespace where e.extname <> 'plpgsql' order by 1")
+SUPA=$(src "$B"/psql -XAtc "select 1 from pg_roles where rolname = 'supabase_admin'")
+SKIP_SCHEMAS=
+if [ -n "$SUPA" ]; then
+  SKIP_SCHEMAS=$(src "$B"/psql -XAtc "select coalesce(string_agg(nspname, ' ' order by nspname), '') from pg_namespace where nspname in ('storage','realtime','_realtime','graphql','graphql_public','vault','pgbouncer','pgsodium','pgsodium_masks','supabase_functions','supabase_migrations','net','cron','_analytics','pgtle')")
+  [[ "$SKIP_SCHEMAS" =~ ^[a-z_\ ]*$ ]] || { echo "the source listed schemas Solopg cannot handle: nothing done"; exit 1; }
+  echo "source is a Supabase project: its own schemas and its row-level security policies are not copied"
+fi
+
+if [ $MODE = start ]; then
+  (umask 077; printf '%s\n' "$SRC" > "$JOBS/$NAME.url")
+  : > "$JOBS/$NAME.log"
+  JOB=(/usr/local/bin/solopg import "$NAME" --yes --job)
+  [ $REFRESH = 0 ] || JOB+=(--refresh)
+  systemd-run --quiet --collect --unit="solopg-import-$NAME" --setenv=HOME=/root --setenv=PATH="$PATH" "${JOB[@]}" || { rm -f "$JOBS/$NAME.url"; echo "could not start the import in the background: nothing done"; exit 1; }
+  echo "import into $NAME started"
+  exit 0
+fi
+
+if [ $REFRESH = 1 ]; then
+  confirm_drop "$NAME" "$YES"
+  registry_get "$NAME" || { echo "$NAME has no stored password: nothing done"; exit 1; }
+  echo "refresh: dropping the existing copy of $NAME (user and password are kept)"
+  P -c "drop database if exists \"$NAME\" with (force)"
+else
+  registry_init
+  make_role "$NAME"
+fi
+P -c "create database \"$NAME\""
+lock_db "$NAME"
+DROP="EXTENSION |COMMENT - EXTENSION |SCHEMA - public "
+[ -z "$SUPA" ] || DROP="$DROP|POLICY |PUBLICATION |PUBLICATION TABLE |EVENT TRIGGER "
+for x in ${EXTS[@]+"${EXTS[@]}"}; do
+  e=${x% *}; s=${x#* }
+  case "$s" in
+    pg_catalog) IN= ;;
+    public) IN="schema public" ;;
+    *) P -d "$NAME" -c "create schema if not exists \"$s\" authorization \"$NAME\""; IN="schema \"$s\""; DROP="$DROP|SCHEMA - $s " ;;
+  esac
+  P -d "$NAME" -c "create extension if not exists \"$e\" $IN" || { echo "extension $e could not be created in $NAME: $NAME is incomplete, fix the cause and re-run with --refresh"; exit 1; }
+done
+for s in $(safe_query "$NAME" "select srvname from pg_foreign_server"); do
+  if [[ "$s" =~ ^[a-z_][a-z0-9_]*$ ]]; then DROP="$DROP|SERVER - $s "; fi
+done
+P -c "alter database \"$NAME\" owner to \"$NAME\""
+
+echo "copying data..."
+WORK=$(mktemp -d "$JOBS/tmp.XXXXXX")
+NARGS=(-N monitor)
+for s in $SKIP_SCHEMAS; do NARGS+=(-N "$s"); done
+# shortcut: the dump is written to this server's disk before it is restored, so the entries the new user cannot own can be left out; upgrade to a pipe if sources outgrow the free space
+src "$B"/pg_dump --no-owner --no-privileges -Fc "${NARGS[@]}" -f "$WORK/dump" || { echo "pg_dump of the source failed: $NAME is incomplete, fix the cause and re-run with --refresh"; exit 1; }
+"$B"/pg_restore -l "$WORK/dump" > "$WORK/toc"
+grep -v -E "^[0-9]+; [0-9]+ [0-9]+ ($DROP)" "$WORK/toc" > "$WORK/list" || [ $? -eq 1 ]
+POLICIES=$(grep -c -E '^[0-9]+; [0-9]+ [0-9]+ POLICY ' "$WORK/toc" || [ $? -eq 1 ])
+# ordering: the restore connects as the database's own user, so nothing in the dump runs as the PostgreSQL superuser
+if ! OUT=$(PGPASSWORD=$PW "$B"/pg_restore -h 127.0.0.1 -p "$PG_PORT" -U "$NAME" -d "$NAME" --no-owner --no-privileges -L "$WORK/list" "$WORK/dump" 2>&1); then
+  tail -n 60 <<<"$OUT"
+  echo "pg_restore reported the errors above: $NAME is incomplete, fix the cause and re-run with --refresh"
+  exit 1
+fi
+
+SKIP="'pg_catalog','information_schema','monitor'"
+for s in $SKIP_SCHEMAS; do SKIP="$SKIP,'$s'"; done
+ROWS="select coalesce(sum((xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %I.%I', schemaname, tablename), false, true, '')))[1]::text::bigint),0) from pg_tables where schemaname not in ($SKIP)"
+TABS="select count(*) from pg_tables where schemaname not in ($SKIP)"
+ST=$(src "$B"/psql -XAtc "$TABS" 2>/dev/null) || ST=unknown
+SR=$(src "$B"/psql -XAtc "$ROWS" 2>/dev/null) || SR=unknown
+NT=$(safe_query "$NAME" "$TABS"); NR=$(safe_query "$NAME" "$ROWS")
+echo "tables: source=$ST new=$NT"
+echo "rows:   source=$SR new=$NR"
+[ "$ST $SR" = "$NT $NR" ] || echo "warning: table or row counts differ (a live source can change during the copy): check $NAME before relying on it"
+[ -z "$SKIP_EXTS" ] || echo "not copied, extensions that only exist at the source's host:$SKIP_EXTS"
+if [ -n "$SUPA" ]; then
+  echo "not copied, Supabase's own schemas: ${SKIP_SCHEMAS:-none}"
+  echo "not copied, row-level security policies: $POLICIES (they name Supabase's roles; this database's own user is not limited by row-level security)"
+fi
+echo "import finished: 'solopg url $NAME' shows the connection strings"

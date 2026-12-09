@@ -11,13 +11,13 @@ describe("SolopgCliService", () => {
     const exec = jest.fn<ExecFile>().mockResolvedValue({ stdout: "ok\n", stderr: "" });
     const output = await serviceWith(exec).run(["drop", "app; rm -rf /", "--yes"]);
     expect(output).toBe("ok\n");
-    expect(exec).toHaveBeenCalledWith("sudo", [
-      "-n",
-      "/usr/local/bin/solopg",
-      "drop",
-      "app; rm -rf /",
-      "--yes",
-    ]);
+    expect(exec).toHaveBeenCalledWith("sudo", ["-n", "/usr/local/bin/solopg", "drop", "app; rm -rf /", "--yes"], undefined);
+  });
+
+  it("passes input on standard input, not as an argument", async () => {
+    const exec = jest.fn<ExecFile>().mockResolvedValue({ stdout: "", stderr: "" });
+    await serviceWith(exec).run(["import", "app", "--start"], "postgres://u:p@h/d\n");
+    expect(exec).toHaveBeenCalledWith("sudo", ["-n", "/usr/local/bin/solopg", "import", "app", "--start"], "postgres://u:p@h/d\n");
   });
 
   it("surfaces the CLI output from stdout as a 400", async () => {

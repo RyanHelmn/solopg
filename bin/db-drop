@@ -20,4 +20,5 @@ if [ -n "$HAVE_DB" ]; then
 fi
 P -c "drop role if exists \"$N\""
 registry_del "$N"
+rm -f "/var/lib/solopg/import/$N.log" "/var/lib/solopg/import/$N.lock" "/var/lib/solopg/import/$N.url"
 if [ -n "$HAVE_DB" ]; then echo "dropped database and user $N"; else echo "database $N was already gone: removed its user and registry row"; fi

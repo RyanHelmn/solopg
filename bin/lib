@@ -6,6 +6,8 @@ QUIET="set log_statement = 'none'; set log_min_error_statement = 'panic'; set lo
 need_root() { [ "$(id -u)" = 0 ] || { echo "run as root"; exit 1; }; }
 valid_name() { [[ "$1" =~ ^[a-z_][a-z0-9_]{0,62}$ ]] || { echo "names must be lowercase letters, digits and underscores"; exit 1; }; }
 P() { sudo -u postgres "$B"/psql -v ON_ERROR_STOP=1 -XAtq "$@"; }
+# shellcheck disable=SC2034
+EXT_FIXED="'vector','postgis','pg_stat_statements'"
 valid_ext() { [[ "$1" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "extension name '$1' is not one Solopg can handle: nothing done"; exit 1; }; }
 refuse_protected() { case "$1" in postgres|solopg|template0|template1|meta) echo "$1 is protected: nothing done"; exit 1 ;; esac; }
 safe_query() { P -d "$1" -c "set search_path = pg_catalog, pg_temp" -c "$2"; }

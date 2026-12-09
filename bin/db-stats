@@ -1,0 +1,17 @@
+#!/bin/bash
+set -euo pipefail
+# shellcheck source=/dev/null
+. "$(dirname "$(readlink -f "$0")")/lib"
+[ $# = 1 ] || { echo "usage: solopg stats <database>"; exit 1; }
+N="$1"
+valid_name "$N"
+need_root
+cd /tmp
+registered "$N"
+[ -n "$(db_owner "$N")" ] || { echo "database $N does not exist"; exit 1; }
+SLOW="'[]'::json"
+HAVE=$(P -c "select to_regclass('monitor.pg_stat_statements')")
+if [ -n "$HAVE" ]; then
+  SLOW="(select coalesce(json_agg(s), '[]') from (select left(p.query, 500) as query, p.calls, round(p.mean_exec_time::numeric, 2) as \"meanMs\", round(p.total_exec_time::numeric, 2) as \"totalMs\" from monitor.pg_stat_statements p join pg_roles r on r.oid = p.userid where p.dbid = (select oid from pg_database where datname = '$N') and not r.rolsuper and r.rolname <> 'dbuser_monitor' order by p.total_exec_time desc limit 10) s)"
+fi
+P -c "select json_build_object('sizeBytes', pg_database_size('$N'), 'connections', (select count(*) from pg_stat_activity where datname = '$N'), 'slowQueries', $SLOW)"

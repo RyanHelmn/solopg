@@ -9,7 +9,7 @@ valid_name "$N"
 need_root
 cd /tmp
 refuse_protected "$N"
-{ registry_ready && registry_has "$N"; } || { echo "$N was not created by Solopg: nothing done"; exit 1; }
+registered "$N"
 HAVE_DB=$(db_owner "$N")
 KIDS=$(registry_children "$N")
 [ -z "$KIDS" ] || { echo "$N has branches, drop them first:"; echo "$KIDS"; exit 1; }

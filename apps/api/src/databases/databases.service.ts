@@ -1,5 +1,5 @@
 import { Injectable } from "@nestjs/common";
-import { assertNames } from "../cli/names.js";
+import { assertExtension, assertNames } from "../cli/names.js";
 import { SolopgCliService } from "../cli/solopg-cli.service.js";
 import { type ConnectionUrls, parseConnectionUrls } from "./connection-urls.js";
 
@@ -14,6 +14,20 @@ interface DatabaseSummary {
 
 interface BranchResult extends ConnectionUrls {
   name: string;
+}
+
+interface DatabaseStats {
+  sizeBytes: number;
+  connections: number;
+  slowQueries: { query: string; calls: number; meanMs: number; totalMs: number }[];
+}
+
+interface Extension {
+  name: string;
+  version: string | null;
+  defaultVersion: string;
+  description: string;
+  locked: boolean;
 }
 
 @Injectable()
@@ -75,5 +89,26 @@ export class DatabasesService {
   async unexpose(name: string): Promise<void> {
     assertNames(name);
     await this.cli.run(["unexpose", name]);
+  }
+
+  async stats(name: string): Promise<DatabaseStats> {
+    assertNames(name);
+    return JSON.parse(await this.cli.run(["stats", name])) as DatabaseStats;
+  }
+
+  async extensions(name: string): Promise<Extension[]> {
+    assertNames(name);
+    return JSON.parse(await this.cli.run(["extension", name])) as Extension[];
+  }
+
+  async setExtension(name: string, extension: string, on: boolean): Promise<void> {
+    assertNames(name);
+    assertExtension(extension);
+    await this.cli.run(["extension", name, on ? "on" : "off", extension]);
+  }
+
+  async rotate(name: string): Promise<ConnectionUrls> {
+    assertNames(name);
+    return parseConnectionUrls(await this.cli.run(["rotate", name, "--yes"]));
   }
 }

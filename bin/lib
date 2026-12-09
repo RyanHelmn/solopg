@@ -2,6 +2,7 @@
 B=/usr/pgsql/bin
 KEY=/etc/solopg.key
 ENC=(openssl enc -aes-256-cbc -pbkdf2 -a -A -pass "file:$KEY")
+QUIET="set log_statement = 'none'; set log_min_error_statement = 'panic'; set log_min_duration_statement = -1; set log_min_duration_sample = -1; set log_transaction_sample_rate = 0; set pg_stat_statements.track_utility = off;"
 need_root() { [ "$(id -u)" = 0 ] || { echo "run as root"; exit 1; }; }
 valid_name() { [[ "$1" =~ ^[a-z_][a-z0-9_]{0,62}$ ]] || { echo "names must be lowercase letters, digits and underscores"; exit 1; }; }
 P() { sudo -u postgres "$B"/psql -v ON_ERROR_STOP=1 -XAtq "$@"; }
@@ -47,12 +48,13 @@ registry_get() {
   PW=$("${ENC[@]}" -d <<<"$e" 2>/dev/null) || PW=
   [[ "$PW" =~ ^[A-Za-z0-9._~-]{1,128}$ ]] || { echo "the stored password for $1 could not be decrypted: $KEY may be the wrong key"; exit 1; }
 }
+registered() { { registry_ready && registry_has "$1"; } || { echo "$1 was not created by Solopg: nothing done"; exit 1; }; }
 registry_parent() { P -d solopg -c "select parent from registry where name='$1'"; }
 registry_del() { P -d solopg -c "delete from registry where name='$1'"; }
 registry_children() { P -d solopg -c "select name from registry where parent='$1' order by name"; }
 make_role() {
   PW=$(openssl rand -hex 24)
-  P <<<"set log_statement = 'none'; set log_min_error_statement = 'panic'; set log_min_duration_statement = -1; set log_min_duration_sample = -1; set log_transaction_sample_rate = 0; set pg_stat_statements.track_utility = off; create role \"$1\" login password '$PW';"
+  P <<<"$QUIET create role \"$1\" login password '$PW';"
   registry_put "$1" "${2:-}" <<<"$PW"
 }
 lock_db() {

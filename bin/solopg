@@ -15,6 +15,9 @@ solopg: create, branch and share Postgres databases on a Pigsty server you own
   solopg list                        list databases, one per line, tab-separated
   solopg drop <database>             delete a database and its user  (--yes to skip the question)
   solopg branch <database> <name>    copy a database into <database>_<name>  (--refresh to re-copy, --expose to open it, --yes to skip the question)
+  solopg stats <database>            size, open connections and slowest queries, as JSON
+  solopg extension <database>        list extensions as JSON; add 'on <name>' or 'off <name>' to switch one
+  solopg rotate <database>           give a database a new password; the old one stops working at once  (--yes to skip the question)
   solopg adopt <database>            register a database made another way, so it can be branched and exposed
   solopg expose <database>           open one database to the internet over TLS
   solopg unexpose <database>         make it private again
@@ -110,6 +113,9 @@ case "$cmd" in
   drop)    run db-drop "$@" ;;
   list)    run db-list ;;
   url)     run db-url "$@" ;;
+  stats)   run db-stats "$@" ;;
+  extension) run db-extension "$@" ;;
+  rotate)  run db-rotate "$@" ;;
   setup-pooler) run pooler-setup ;;
   setup-public) run public-setup ;;
   setup-dashboard) run dashboard-setup ;;

@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Header, HttpCode, Param, Post } from "@nestjs/common";
+import { Body, Controller, Delete, Get, Header, HttpCode, Param, Post, Put } from "@nestjs/common";
 import { CreateBranchDto } from "./dto/create-branch.dto.js";
 import { CreateDatabaseDto } from "./dto/create-database.dto.js";
 import { DatabasesService } from "./databases.service.js";
@@ -52,5 +52,33 @@ export class DatabasesController {
   @HttpCode(204)
   unexpose(@Param("name") name: string) {
     return this.databases.unexpose(name);
+  }
+
+  @Get(":name/stats")
+  stats(@Param("name") name: string) {
+    return this.databases.stats(name);
+  }
+
+  @Get(":name/extensions")
+  extensions(@Param("name") name: string) {
+    return this.databases.extensions(name);
+  }
+
+  @Put(":name/extensions/:extension")
+  @HttpCode(204)
+  enableExtension(@Param("name") name: string, @Param("extension") extension: string) {
+    return this.databases.setExtension(name, extension, true);
+  }
+
+  @Delete(":name/extensions/:extension")
+  @HttpCode(204)
+  disableExtension(@Param("name") name: string, @Param("extension") extension: string) {
+    return this.databases.setExtension(name, extension, false);
+  }
+
+  @Post(":name/password")
+  @Header("Cache-Control", "no-store")
+  rotate(@Param("name") name: string) {
+    return this.databases.rotate(name);
   }
 }

@@ -1,0 +1,24 @@
+#!/bin/bash
+set -euo pipefail
+# shellcheck source=/dev/null
+. "$(dirname "$(readlink -f "$0")")/lib"
+N="${1:?usage: solopg rotate <database> [--yes]}"
+YES=0
+for a in "${@:2}"; do case "$a" in --yes) YES=1 ;; *) echo "unknown option $a"; exit 1 ;; esac; done
+valid_name "$N"
+need_root
+cd /tmp
+refuse_protected "$N"
+registered "$N"
+HAVE_ROLE=$(P -c "select 1 from pg_roles where rolname='$N'")
+[ -n "$HAVE_ROLE" ] || { echo "user $N does not exist: nothing done"; exit 1; }
+if [ $YES = 0 ]; then
+  ( : </dev/tty ) 2>/dev/null || { echo "no terminal to confirm on: nothing changed, re-run with --yes"; exit 1; }
+  read -rp "the old password stops working at once; type $N to give it a new one: " a </dev/tty
+  [ "$a" = "$N" ] || { echo "not confirmed: nothing changed"; exit 1; }
+fi
+PARENT=$(registry_parent "$N")
+PW=$(openssl rand -hex 24)
+P <<<"$QUIET alter role \"$N\" password '$PW';"
+registry_put "$N" "$PARENT" <<<"$PW" || { urls "$N" "$PW"; echo "the new password is set but could not be stored: save the URLs above, they will not be shown again"; exit 1; }
+urls "$N" "$PW"

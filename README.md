@@ -98,6 +98,9 @@ You can change the dashboard's port in Settings. The two services restart on the
 | `solopg branch <database> <name>` | Copy a database into `<database>_<name>` (`--refresh`, `--expose`, `--yes`) |
 | `solopg drop <database>` | Delete a database and its user (`--yes`) |
 | `solopg adopt <database>` | Register a database made another way |
+| `solopg stats <database>` | Size, open connections and the slowest queries, as JSON |
+| `solopg extension <database>` | List extensions as JSON; add `on <name>` or `off <name>` to switch one |
+| `solopg rotate <database>` | Give a database a new password; the old one stops working at once (`--yes`) |
 | `solopg expose <database>` | Open one database to the internet over TLS |
 | `solopg unexpose <database>` | Make it private again |
 | `solopg setup-pooler` | Make pooled connections work for new databases |

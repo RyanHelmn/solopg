@@ -1,0 +1,46 @@
+#!/bin/bash
+set -euo pipefail
+# shellcheck source=/dev/null
+. "$(dirname "$(readlink -f "$0")")/lib"
+usage() { echo "usage: solopg extension <database> [on|off <name>]"; exit 1; }
+N="${1:-}"; ACT="${2:-list}"; E="${3:-}"
+[ -n "$N" ] || usage
+valid_name "$N"
+need_root
+cd /tmp
+refuse_protected "$N"
+registered "$N"
+OWNER=$(db_owner "$N")
+[ -n "$OWNER" ] || { echo "database $N does not exist"; exit 1; }
+FIXED="'vector','postgis','pg_stat_statements'"
+ALLOWED="exists (select 1 from pg_available_extension_versions v where v.name = a.name and (v.trusted or v.name in ($FIXED)))"
+case "$ACT" in
+  list)
+    [ $# = 1 ] || usage
+    safe_query "$N" "select coalesce(json_agg(x order by x.name), '[]') from (select a.name, e.extversion as version, a.default_version as \"defaultVersion\", coalesce(a.comment, '') as description, (e.extname is not null and (n.nspname = 'monitor' or a.name = 'plpgsql' or not $ALLOWED)) as locked from pg_available_extensions a left join pg_extension e on e.extname = a.name left join pg_namespace n on n.oid = e.extnamespace where e.extname is not null or $ALLOWED) x" ;;
+  on)
+    [ $# = 3 ] || usage
+    valid_ext "$E"
+    HOW=$(P -c "select case when bool_or(trusted) then 'trusted' when '$E' in ($FIXED) then 'fixed' end from pg_available_extension_versions where name = '$E' having count(*) > 0")
+    [ -n "$HOW" ] || { echo "extension $E cannot be switched on here: it is not installed on this server, or it is not one Solopg allows. A server administrator can add it with 'create extension' as the postgres user. Nothing done"; exit 1; }
+    if [ "$HOW" = trusted ]; then
+      (valid_name "$OWNER") >/dev/null 2>&1 || { echo "$N: its owner is not a name Solopg can manage: nothing done"; exit 1; }
+      P -d "$N" -c "set role \"$OWNER\"" -c "create extension if not exists \"$E\""
+    else
+      P -d "$N" -c "set search_path = public, pg_temp" -c "create extension if not exists \"$E\""
+    fi
+    echo "extension $E is on in $N" ;;
+  off)
+    [ $# = 3 ] || usage
+    valid_ext "$E"
+    STATE=$(safe_query "$N" "select case when n.nspname = 'monitor' or a.name = 'plpgsql' or not $ALLOWED then 'locked' else 'ok' end from pg_extension e join pg_available_extensions a on a.name = e.extname join pg_namespace n on n.oid = e.extnamespace where e.extname = '$E'")
+    [ -n "$STATE" ] || { echo "extension $E is already off in $N: nothing done"; exit 0; }
+    [ "$STATE" = ok ] || { echo "extension $E was installed by Pigsty or by a server administrator and cannot be switched off here: nothing done"; exit 1; }
+    if ! OUT=$(P -d "$N" -c "set search_path = pg_catalog, pg_temp" -c "drop extension \"$E\"" 2>&1); then
+      if grep -q 'depend on it' <<<"$OUT"; then echo "extension $E is still in use in $N (columns, indexes or functions depend on it): remove those first, nothing done"
+      else echo "$OUT"; fi
+      exit 1
+    fi
+    echo "extension $E is off in $N" ;;
+  *) usage ;;
+esac

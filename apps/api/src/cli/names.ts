@@ -9,3 +9,11 @@ export function assertNames(...names: string[]): void {
     }
   }
 }
+
+const EXTENSION = /^[A-Za-z0-9_-]{1,63}$/;
+
+export function assertExtension(name: string): void {
+  if (!EXTENSION.test(name)) {
+    throw new BadRequestException("extension names are letters, digits, underscores and hyphens");
+  }
+}

@@ -6,6 +6,9 @@ Cmnd_Alias SOLOPG_API = \
     /usr/local/bin/solopg config "", \
     /usr/local/bin/solopg create *, \
     /usr/local/bin/solopg url *, \
+    /usr/local/bin/solopg stats *, \
+    /usr/local/bin/solopg extension *, \
+    /usr/local/bin/solopg rotate *, \
     /usr/local/bin/solopg drop *, \
     /usr/local/bin/solopg branch *, \
     /usr/local/bin/solopg expose *, \

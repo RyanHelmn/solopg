@@ -95,7 +95,12 @@ t "that refusal created nothing" [ "$(q -c "select count(*) from pg_roles where 
 printf "comment = 'test'\ndefault_version = '1.0'\nrelocatable = true\n" > "$X/onlysrc.control"
 refuse "import needing an extension only an administrator may add" "not one Solopg switches on" "$URL" $F import lacking
 t "that refusal created nothing either" [ "$(q -c "select count(*) from pg_roles where rolname='lacking'")" = 0 ]
-q -d src -c "drop extension onlysrc" -c "drop extension pg_net"
+q -d src -c "drop extension onlysrc" -c "drop extension pg_net" -c "create extension file_fdw" -c "create schema monitor" -c "create table monitor.t (id int)"
+refuse "import needing an untrusted extension" "not one Solopg switches on" "$URL" $F import lacking
+q -d template1 -c "create extension file_fdw" -c "create schema monitor"
+$F import tpl <<<"$URL" >/dev/null
+t "an extension every new database already has does not block the import" [ "$(tcp tpl "select count(*) from words")" = 51 ]
+t "the monitor schema was copied" [ -z "$(q -d tpl -c "select to_regclass('monitor.t')")" ]
 
 echo "--- 5 in the background"
 refuse "status of an import that never ran" "no import into never is on record" "" $F import-status never

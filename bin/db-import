@@ -76,6 +76,8 @@ while read -r e s; do
   valid_ext "$e"
   [[ "$s" =~ ^[a-z_][a-z0-9_]{0,62}$ ]] || { echo "extension $e lives in a schema whose name Solopg cannot handle: nothing done"; exit 1; }
   if [[ "$HOSTED" == *" $e "* ]]; then SKIP_EXTS="$SKIP_EXTS $e"; continue; fi
+  TPL=$(safe_query template1 "select 1 from pg_extension where extname = '$e'")
+  [ -z "$TPL" ] || continue
   HERE=$(P -c "select 1 from pg_available_extensions where name='$e'")
   [ -n "$HERE" ] || { echo "extension '$e' is used by the source but not installed on this server: nothing done"; exit 1; }
   OK=$(P -c "select 1 from pg_available_extension_versions where name = '$e' and (trusted or name in ($EXT_FIXED)) limit 1")
@@ -127,10 +129,10 @@ P -c "alter database \"$NAME\" owner to \"$NAME\""
 
 echo "copying data..."
 WORK=$(mktemp -d "$JOBS/tmp.XXXXXX")
-NARGS=()
+NARGS=(-N monitor)
 for s in $SKIP_SCHEMAS; do NARGS+=(-N "$s"); done
 # shortcut: the dump is written to this server's disk before it is restored, so the entries the new user cannot own can be left out; upgrade to a pipe if sources outgrow the free space
-src "$B"/pg_dump --no-owner --no-privileges -Fc ${NARGS[@]+"${NARGS[@]}"} -f "$WORK/dump" || { echo "pg_dump of the source failed: $NAME is incomplete, fix the cause and re-run with --refresh"; exit 1; }
+src "$B"/pg_dump --no-owner --no-privileges -Fc "${NARGS[@]}" -f "$WORK/dump" || { echo "pg_dump of the source failed: $NAME is incomplete, fix the cause and re-run with --refresh"; exit 1; }
 "$B"/pg_restore -l "$WORK/dump" > "$WORK/toc"
 grep -v -E "^[0-9]+; [0-9]+ [0-9]+ ($DROP)" "$WORK/toc" > "$WORK/list" || [ $? -eq 1 ]
 POLICIES=$(grep -c -E '^[0-9]+; [0-9]+ [0-9]+ POLICY ' "$WORK/toc" || [ $? -eq 1 ])

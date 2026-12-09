@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { api } from "@/lib/api";
 import { flipSave, type SaveEntry } from "../_lib/saves";
 import type { SaveResult } from "../_lib/staged";
@@ -14,6 +15,10 @@ export function useUndoSave(name: string) {
         queryClient.invalidateQueries({ queryKey: ["explorer", name, "rows"] }),
         queryClient.invalidateQueries({ queryKey: ["explorer", name, "schema"] }),
       ]);
+      toast.success(`${entry.undone ? "Redid" : "Undid"} save to ${entry.table}`);
+    },
+    onError: (_error, entry) => {
+      toast.error(`Could not ${entry.undone ? "redo" : "undo"} save to ${entry.table}`);
     },
   });
   return {

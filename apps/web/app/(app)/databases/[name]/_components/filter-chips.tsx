@@ -18,7 +18,7 @@ export function FilterChips({ filters, onRemove }: Props) {
   return (
     <ul aria-label="Active filters" className="flex flex-wrap items-center gap-1.5">
       {filters.map((filter, index) => (
-        <li key={keys[index]} className="flex items-center gap-1 rounded-md border bg-muted py-0.5 pr-0.5 pl-2 text-xs">
+        <li key={keys[index]} className="flex items-center gap-1 rounded-md border bg-muted py-0.5 pr-0.5 pl-2 text-[13px]">
           <span className="font-medium">{filter.column}</span>
           <span className="text-muted-foreground">{FILTER_LABELS[filter.op]}</span>
           {needsValue(filter.op) && <span>{filter.value}</span>}

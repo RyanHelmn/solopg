@@ -1,3 +1,4 @@
+import { toast } from "sonner";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -26,6 +27,8 @@ const nav = vi.hoisted(() => {
   };
 });
 
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+
 vi.mock("next/navigation", () => ({
   usePathname: () => "/databases/shop/tables",
   useRouter: () => ({ push: nav.push, replace: nav.push }),
@@ -38,6 +41,8 @@ const column = (name: string, type = "text", primaryKey = name === "id", nullabl
   nullable,
   default: null,
   primaryKey,
+  generated: false,
+  identity: null,
 });
 
 const tables: Schema["tables"] = [
@@ -272,6 +277,7 @@ it("stages an edit, shows the change count and saves it in one request", async (
   expect(rowRequests().length).toBeGreaterThan(rowsBefore);
   expect(schemaRequests().length).toBe(2);
   expect(screen.getByRole("button", { name: "Next page" })).toBeInTheDocument();
+  expect(toast.success).toHaveBeenCalledWith("Saved to orders: 1 edited");
 });
 
 it("sends the original key when a primary key cell is edited", async () => {
@@ -339,6 +345,7 @@ it("keeps every staged change and shows the server message when saving fails", a
   expect(await screen.findByText('duplicate key value violates unique constraint "orders_pkey"')).toBeInTheDocument();
   expect(screen.getByText("1 change")).toBeInTheDocument();
   expect(screen.getByText("shipped")).toBeInTheDocument();
+  expect(toast.error).toHaveBeenCalledWith("Could not save changes");
 });
 
 it("asks before sorting away from staged changes and keeps them when told to keep editing", async () => {
@@ -445,12 +452,14 @@ it("undoes with the stored body, refetches and offers Redo, which posts the body
   await userEvent.click(within(await screen.findByRole("list", { name: "Saved changes" })).getByRole("button", { name: "Undo" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "Redo" })).toBeInTheDocument());
   expect(changeBodies()[1]).toEqual(undoBody("undo-0"));
+  expect(toast.success).toHaveBeenCalledWith("Undid save to orders");
   expect(rowRequests().length).toBeGreaterThan(rowsBefore);
   expect(schemaRequests()).toHaveLength(3);
   expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Redo" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "Undo" })).toBeInTheDocument());
   expect(changeBodies()[2]).toEqual(undoBody("undo-1"));
+  expect(toast.success).toHaveBeenCalledWith("Redid save to orders");
   expect(screen.queryByRole("button", { name: "Redo" })).not.toBeInTheDocument();
 });
 

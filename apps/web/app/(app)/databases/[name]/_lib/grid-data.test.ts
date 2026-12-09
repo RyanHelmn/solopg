@@ -3,7 +3,7 @@ import { gridData } from "./grid-data";
 import { addNewRow, deleteRows, editCell, editNewCell, emptyStaged, keyColumns, keyOf } from "./staged";
 import type { RowsPage, SchemaTable } from "./types";
 
-const column = (name: string, nullable: boolean) => ({ name, type: "text", nullable, default: null, primaryKey: name === "id" });
+const column = (name: string, nullable: boolean) => ({ name, type: "text", nullable, default: null, primaryKey: name === "id", generated: false, identity: null });
 const table: SchemaTable = {
   schema: "public",
   name: "t",

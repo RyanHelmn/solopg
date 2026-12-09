@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { addNewRow, buildChanges, countChanges, deleteRows, editCell, editNewCell, emptyStaged, keyColumns, keyOf, rowId } from "./staged";
 import type { Column, SchemaTable } from "./types";
 
-const column = (name: string, primaryKey = false) => ({ name, type: "text", nullable: true, default: null, primaryKey });
+const column = (name: string, primaryKey = false) => ({ name, type: "text", nullable: true, default: null, primaryKey, generated: false, identity: null });
 const table: SchemaTable = {
   schema: "public",
   name: "orders",

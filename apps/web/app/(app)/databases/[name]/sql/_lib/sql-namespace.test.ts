@@ -9,7 +9,7 @@ it("groups tables by schema with their columns", () => {
         name: "orders",
         kind: "table",
         estimatedRows: null,
-        columns: [{ name: "id", type: "integer", nullable: false, default: null, primaryKey: true }],
+        columns: [{ name: "id", type: "integer", nullable: false, default: null, primaryKey: true, generated: false, identity: null }],
       },
     ],
   });

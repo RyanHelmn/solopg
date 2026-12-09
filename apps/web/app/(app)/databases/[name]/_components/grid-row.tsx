@@ -14,13 +14,14 @@ type Props = {
   cursor: Cursor | null;
   edit: GridEdit | null;
   cellId: (row: number, col: number) => string;
+  canEdit: (row: number, col: number) => boolean;
   onSelect: (row: number, col: number) => void;
   onEdit: (row: number, col: number) => void;
-  onFinish: (value: Cell | undefined, refocus: boolean) => void;
+  onFinish: (value: Cell | undefined, refocus: boolean, step?: 1 | -1) => void;
   onViewChange: (open: boolean) => void;
 };
 
-export function GridRow({ widths, columns, row, index, start, width, cursor, edit, cellId, onSelect, onEdit, onFinish, onViewChange }: Props) {
+export function GridRow({ widths, columns, row, index, start, width, cursor, edit, cellId, canEdit, onSelect, onEdit, onFinish, onViewChange }: Props) {
   const meta = edit?.meta[index];
   const offset = edit ? 2 : 1;
   return (
@@ -57,7 +58,7 @@ export function GridRow({ widths, columns, row, index, start, width, cursor, edi
           kind={meta?.kind ?? "existing"}
           dirty={meta?.dirty[col] ?? false}
           nullable={edit?.nullable[col] ?? false}
-          editable={edit !== null && !edit.locked && meta?.kind !== "deleted"}
+          editable={canEdit(index, col)}
           onSelect={() => onSelect(index, col)}
           onEdit={() => onEdit(index, col)}
           onFinish={onFinish}

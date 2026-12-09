@@ -22,7 +22,7 @@ type Props = {
   editable: boolean;
   onSelect: () => void;
   onEdit: () => void;
-  onFinish: (value: Cell | undefined, refocus: boolean) => void;
+  onFinish: (value: Cell | undefined, refocus: boolean, step?: 1 | -1) => void;
   onViewChange: (open: boolean) => void;
 };
 
@@ -46,10 +46,10 @@ export function GridCell({ id, colIndex, column, value, width, cursor, kind, dir
       onClick={(event) => !editing && event.currentTarget.contains(event.target as Node) && onSelect()}
       onDoubleClick={(event) => event.currentTarget.contains(event.target as Node) && editable && onEdit()}
       className={cn(
-        "relative shrink-0 cursor-pointer border-r border-border/60 text-[13px] leading-8",
+        "relative shrink-0 cursor-pointer border-r border-border/60 text-sm leading-8",
         numeric && "text-right tabular-nums",
         dirty && "bg-primary/10",
-        kind === "deleted" && "text-muted-foreground line-through",
+        kind === "deleted" && "bg-destructive/10 text-muted-foreground line-through",
         cursor && "bg-accent/40 ring-1 ring-primary ring-inset",
       )}
       style={{ width }}

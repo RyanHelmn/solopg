@@ -21,7 +21,8 @@ select n.nspname, c.relname,
   case when c.relkind in ('r', 'm', 'p') and c.reltuples >= 0 then c.reltuples::bigint::text end,
   a.attname, pg_catalog.format_type(a.atttypid, a.atttypmod), (not a.attnotnull)::text,
   pg_catalog.pg_get_expr(d.adbin, d.adrelid),
-  coalesce(a.attnum = any (pk.conkey), false)::text
+  coalesce(a.attnum = any (pk.conkey), false)::text,
+  (a.attgenerated <> '')::text, a.attidentity::text
 from pg_catalog.pg_class c
 join pg_catalog.pg_namespace n on n.oid = c.relnamespace
 left join pg_catalog.pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
@@ -86,7 +87,7 @@ export class ExplorerService {
       const [result] = await session.query(SCHEMA_SQL);
       const tables: Record<string, unknown>[] = [];
       let current: { schema: string; name: string; columns: unknown[] } | undefined;
-      for (const [schema, table, kind, estimated, column, type, nullable, def, primaryKey] of result.rows) {
+      for (const [schema, table, kind, estimated, column, type, nullable, def, primaryKey, generated, identity] of result.rows) {
         if (current?.schema !== schema || current.name !== table) {
           current = { schema: schema!, name: table!, columns: [] };
           tables.push({
@@ -104,6 +105,8 @@ export class ExplorerService {
             nullable: nullable === "true",
             default: def,
             primaryKey: primaryKey === "true",
+            generated: generated === "true",
+            identity: identity === "a" ? "always" : identity === "d" ? "default" : null,
           });
         }
       }

@@ -46,10 +46,10 @@ export function ValueEditor({ column, value, nullable, onApply, onCancel }: Prop
           placeholder={isNull ? "NULL" : undefined}
           onChange={(event) => edit(event.target.value)}
           onKeyDown={onKeyDown}
-          className="resize-none text-[13px]"
+          className="resize-none text-sm"
         />
       )}
-      {error && <p className="truncate text-xs text-destructive">{error}</p>}
+      {error && <p className="truncate text-[13px] text-destructive">{error}</p>}
       <div className="flex items-center gap-1">
         {value !== null && <CopyValueButton value={value} />}
         {nullable && (

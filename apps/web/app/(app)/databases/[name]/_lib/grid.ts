@@ -19,11 +19,21 @@ export type GridEdit = {
   locked: boolean;
   meta: RowMeta[];
   nullable: boolean[];
+  readOnly: boolean[];
   ticked: string[];
   onCommit: (row: number, col: number, value: Cell) => void;
   onTick: (id: string, checked: boolean) => void;
   onTickAll: (checked: boolean) => void;
 };
+
+export function tabStop(from: Position, last: Position, step: 1 | -1): Position | null {
+  if (step === 1) {
+    if (from.col < last.col) return { row: from.row, col: from.col + 1 };
+    return from.row < last.row ? { row: from.row + 1, col: 0 } : null;
+  }
+  if (from.col > 0) return { row: from.row, col: from.col - 1 };
+  return from.row > 0 ? { row: from.row - 1, col: last.col } : null;
+}
 
 export function opensPopover(column: Column, value: Cell, truncated: boolean) {
   return isJsonType(column.type) || (value !== null && (value.includes("\n") || truncated));

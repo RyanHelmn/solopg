@@ -35,7 +35,7 @@ export function DatabaseSwitcher({ current, databases, tab }: Props) {
             <Link
               href={`/databases/${encodeURIComponent(database.name)}/${tab}`}
               aria-current={database.name === current.name ? "true" : undefined}
-              className={cn("text-[13px]", branch && "pl-6", database.name === current.name && "bg-accent text-accent-foreground")}
+              className={cn("text-sm", branch && "pl-6", database.name === current.name && "bg-accent text-accent-foreground")}
             >
               {branch ? database.name.slice((database.parent ?? "").length + 1) : database.name}
             </Link>

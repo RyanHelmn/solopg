@@ -7,6 +7,8 @@ export type SchemaColumn = {
   nullable: boolean;
   default: string | null;
   primaryKey: boolean;
+  generated: boolean;
+  identity: "always" | "default" | null;
 };
 
 export type TableKind = "table" | "view" | "materialized view" | "partitioned table" | "foreign table";

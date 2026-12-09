@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { toast } from "sonner";
 import type { StagedChanges } from "../_hooks/use-staged-changes";
 import type { TableRows } from "../_hooks/use-table-rows";
 import { downloadCsv, toCsv } from "../_lib/csv";
@@ -45,6 +46,7 @@ export function TablePane({ name, table, params, query, staged, hidden, guard, o
           locked,
           meta: grid.meta,
           nullable: grid.nullable,
+          readOnly: grid.readOnly,
           ticked: staged.ticked,
           onCommit: (row: number, col: number, value: Cell) =>
             staged.commit(grid.meta[row].id, grid.keys[row], grid.columns[col].name, value, grid.originals[row][col]),
@@ -102,7 +104,11 @@ export function TablePane({ name, table, params, query, staged, hidden, guard, o
             />
             <ExportButton
               disabled={!page || page.rows.length === 0}
-              onExport={() => page && downloadCsv(`${table.name}.csv`, toCsv(page.columns, page.rows))}
+              onExport={() => {
+                if (!page) return;
+                downloadCsv(`${table.name}.csv`, toCsv(page.columns, page.rows));
+                toast.success(`Exported ${page.rows.length} ${page.rows.length === 1 ? "row" : "rows"} to ${table.name}.csv`);
+              }}
             />
           </>
         }

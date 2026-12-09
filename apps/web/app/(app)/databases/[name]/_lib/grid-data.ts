@@ -1,3 +1,4 @@
+import { columnReadOnly } from "./editable";
 import { dict, keyColumns, keyOf, newRowId, rowId, type Key, type Staged } from "./staged";
 import type { Cell, Column, RowsPage, SchemaTable } from "./types";
 
@@ -10,6 +11,7 @@ export type GridData = {
   keys: (Key | null)[];
   originals: Cell[][];
   nullable: boolean[];
+  readOnly: boolean[];
 };
 
 export function gridData(page: RowsPage, table: SchemaTable, staged: Staged, hidden: string[]): GridData {
@@ -38,12 +40,15 @@ export function gridData(page: RowsPage, table: SchemaTable, staged: Staged, hid
     };
   });
   const combined = [...created, ...existing];
+  const schemaColumns = shown.map((col) => table.columns.find((column) => column.name === columnNames[col]));
+  const readOnly = schemaColumns.map((column) => (column ? columnReadOnly(column) : false));
   return {
     columns: shown.map((col) => page.columns[col]),
     rows: combined.map((row) => shown.map((col) => row.cells[col])),
     meta: combined.map(({ meta }) => ({ ...meta, dirty: shown.map((col) => meta.dirty[col]) })),
     keys: combined.map((row) => row.key),
     originals: combined.map((row) => shown.map((col) => row.original[col] ?? null)),
-    nullable: shown.map((col) => table.columns.find((column) => column.name === columnNames[col])?.nullable ?? false),
+    nullable: schemaColumns.map((column) => column?.nullable ?? false),
+    readOnly,
   };
 }

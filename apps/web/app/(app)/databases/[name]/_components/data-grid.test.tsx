@@ -1,9 +1,12 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { toast } from "sonner";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { GridEdit } from "../_lib/grid";
 import type { Cell, Column } from "../_lib/types";
 import { DataGrid } from "./data-grid";
+
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 vi.mock("./json-editor", () => ({
   JsonEditor: ({ value, readOnly, ariaLabel, onChange }: { value: string; readOnly: boolean; ariaLabel: string; onChange?: (text: string) => void }) => (
@@ -26,6 +29,7 @@ function editing(overrides: Partial<GridEdit> = {}): GridEdit {
     locked: false,
     meta: rows.map((_, index) => ({ id: `r${index}`, kind: "existing", dirty: [false, false, false] })),
     nullable: [false, true, true],
+    readOnly: [false, false, false],
     ticked: [],
     onCommit: vi.fn(),
     onTick: vi.fn(),
@@ -434,4 +438,119 @@ it("keeps the checkbox column but refuses editing and ticking while locked", asy
   await userEvent.keyboard("{ArrowDown}{ArrowRight}{Enter}x");
   expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
   expect(edit.onCommit).not.toHaveBeenCalled();
+});
+
+it("moves along the row with Tab, wraps to the next row and back with Shift+Tab", async () => {
+  render(<DataGrid columns={columns} rows={rows} ariaLabel="Rows" />);
+  await screen.findByText("Ada");
+  const grid = screen.getByRole("grid", { name: "Rows" });
+  grid.focus();
+  await userEvent.keyboard("{ArrowDown}{Tab}{Tab}");
+  expect(screen.getByRole("gridcell", { name: /"a":1/ })).toHaveAttribute("aria-selected", "true");
+  await userEvent.keyboard("{Tab}");
+  expect(screen.getByRole("gridcell", { name: "2" })).toHaveAttribute("aria-selected", "true");
+  await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+  expect(screen.getByRole("gridcell", { name: /"a":1/ })).toHaveAttribute("aria-selected", "true");
+  expect(grid).toHaveFocus();
+});
+
+it("commits with Tab from the editor and opens the next cell for editing", async () => {
+  const edit = editing();
+  render(<DataGrid columns={columns} rows={rows} edit={edit} ariaLabel="Rows" />);
+  await userEvent.dblClick(await screen.findByText("1"));
+  await userEvent.type(screen.getByRole("textbox", { name: "Edit id" }), "0{Tab}");
+  expect(edit.onCommit).toHaveBeenCalledWith(0, 0, "10");
+  const input = screen.getByRole("textbox", { name: "Edit name" });
+  expect(input).toHaveValue("Ada");
+  expect(input).toHaveFocus();
+  await userEvent.type(input, "{Shift>}{Tab}{/Shift}");
+  expect(screen.getByRole("textbox", { name: "Edit id" })).toHaveFocus();
+  expect(edit.onCommit).toHaveBeenCalledTimes(1);
+});
+
+it("selects rather than opens a JSON cell reached with Tab from the editor", async () => {
+  const edit = editing();
+  render(<DataGrid columns={columns} rows={rows} edit={edit} ariaLabel="Rows" />);
+  await userEvent.dblClick(await screen.findByText("Ada"));
+  await userEvent.type(screen.getByRole("textbox", { name: "Edit name" }), "{Tab}");
+  expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  expect(screen.getByRole("gridcell", { name: /"a":1/ })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByRole("grid", { name: "Rows" })).toHaveFocus();
+});
+
+it("refuses to edit read-only cells, new rows included, and skips them with Tab from the editor", async () => {
+  const edit = editing({
+    meta: [
+      { id: "n0", kind: "new", dirty: [false, false, true] },
+      { id: "r1", kind: "existing", dirty: [false, false, false] },
+    ],
+    readOnly: [true, false, false],
+  });
+  const cells: Cell[][] = [
+    [null, null, "x"],
+    ["2", "Bo", null],
+  ];
+  render(<DataGrid columns={[columns[0], columns[1], columns[1]]} rows={cells} edit={edit} ariaLabel="Rows" />);
+  await userEvent.dblClick(await screen.findByText("2"));
+  expect(screen.getAllByRole("img", { name: "Set by the database, not editable" })).toHaveLength(1);
+  expect(screen.getByRole("columnheader", { name: /id/ })).toContainElement(screen.getByRole("img", { name: /not editable/ }));
+  await userEvent.hover(screen.getByRole("img", { name: /not editable/ }));
+  expect(await screen.findByRole("tooltip")).toHaveTextContent("The database fills in this column");
+  await userEvent.click(screen.getByText("2"));
+  expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  await userEvent.keyboard("{Enter}9");
+  expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  await userEvent.dblClick(screen.getAllByText("DEFAULT")[0]);
+  expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  await userEvent.dblClick(screen.getByText("x"));
+  await userEvent.type(screen.getByRole("textbox", { name: "Edit name" }), "{Tab}");
+  expect(screen.getByRole("textbox", { name: "Edit name" })).toHaveValue("Bo");
+  await userEvent.type(screen.getByRole("textbox", { name: "Edit name" }), "{Shift>}{Tab}{/Shift}");
+  expect(screen.getByRole("textbox", { name: "Edit name" })).toHaveValue("x");
+});
+
+it("fits a column to its header and visible values when its edge is double-clicked", async () => {
+  vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(function (this: HTMLElement) {
+    return (this.textContent?.length ?? 0) * 10;
+  });
+  const wide: Cell[][] = [["1", "x".repeat(40), null]];
+  const { container, rerender } = render(<DataGrid columns={columns} rows={rows} ariaLabel="Rows" />);
+  await screen.findByText("Ada");
+  const handles = () => container.querySelectorAll(".cursor-col-resize");
+  await userEvent.dblClick(handles()[1]);
+  expect(screen.getByRole("columnheader", { name: /name/ })).toHaveStyle({ width: "111px" });
+  rerender(<DataGrid columns={columns} rows={wide} ariaLabel="Rows" />);
+  await userEvent.dblClick(handles()[1]);
+  expect(screen.getByRole("columnheader", { name: /name/ })).toHaveStyle({ width: "401px" });
+});
+
+it("keeps the editor open on a value the column type cannot hold and drops it on blur", async () => {
+  const edit = editing();
+  render(<DataGrid columns={columns} rows={rows} edit={edit} ariaLabel="Rows" />);
+  await userEvent.dblClick(await screen.findByText("1"));
+  const input = screen.getByRole("textbox", { name: "Edit id" });
+  await userEvent.clear(input);
+  await userEvent.type(input, "er{Enter}");
+  expect(input).toBeInvalid();
+  expect(screen.getByRole("alert")).toHaveTextContent("Enter a whole number");
+  expect(toast.error).toHaveBeenCalledWith("Enter a whole number", { id: "cell-value" });
+  await userEvent.type(input, "{Tab}");
+  expect(input).toHaveFocus();
+  await userEvent.type(input, "{Backspace}");
+  expect(input).not.toBeInvalid();
+  fireEvent.blur(input);
+  expect(edit.onCommit).not.toHaveBeenCalled();
+  expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  expect(screen.getByText("1")).toBeInTheDocument();
+});
+
+it("widens columns on load to fit their header and values, up to a cap, and never below the default", async () => {
+  vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(function (this: HTMLElement) {
+    return (this.textContent?.length ?? 0) * 10;
+  });
+  const cells: Cell[][] = [["1", "x".repeat(30), "y".repeat(90)]];
+  render(<DataGrid columns={[{ name: "a_rather_long_key", type: "integer" }, columns[1], columns[1]]} rows={cells} ariaLabel="Rows" />);
+  await screen.findByText("1");
+  const widths = screen.getAllByRole("columnheader").map((header) => header.style.width);
+  expect(widths).toEqual(["271px", "301px", "400px"]);
 });

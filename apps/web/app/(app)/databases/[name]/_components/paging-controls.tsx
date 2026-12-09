@@ -23,7 +23,7 @@ export function PagingControls({ page, offset, limit, estimate, busy, onLimit, o
         aria-label="Rows per page"
         value={limit}
         onChange={(event) => onLimit(Number(event.target.value))}
-        className="h-7 w-auto border-0 bg-transparent px-1 text-xs hover:bg-muted"
+        className="h-7 w-auto border-0 bg-transparent px-1 text-[13px] hover:bg-muted"
       >
         {PAGE_SIZES.map((size) => (
           <option key={size} value={size}>

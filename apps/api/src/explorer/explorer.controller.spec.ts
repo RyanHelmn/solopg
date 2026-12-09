@@ -113,9 +113,11 @@ describe("explorer routes", () => {
         .mockResolvedValueOnce([
           result({
             rows: [
-              ["public", "users", "table", "42", "id", "integer", "false", "nextval('s'::regclass)", "true"],
-              ["public", "users", "table", "42", "email", "text", "true", null, "false"],
-              ["public", "v", "view", null, "id", "integer", "true", null, "false"],
+              ["public", "users", "table", "42", "id", "integer", "false", "nextval('s'::regclass)", "true", "false", ""],
+              ["public", "users", "table", "42", "email", "text", "true", null, "false", "false", ""],
+              ["public", "users", "table", "42", "seq", "integer", "false", null, "false", "false", "a"],
+              ["public", "users", "table", "42", "lower_email", "text", "true", "lower(email)", "false", "true", ""],
+              ["public", "v", "view", null, "id", "integer", "true", null, "false", "false", "d"],
             ],
           }),
         ]);
@@ -129,8 +131,10 @@ describe("explorer routes", () => {
             kind: "table",
             estimatedRows: 42,
             columns: [
-              { name: "id", type: "integer", nullable: false, default: "nextval('s'::regclass)", primaryKey: true },
-              { name: "email", type: "text", nullable: true, default: null, primaryKey: false },
+              { name: "id", type: "integer", nullable: false, default: "nextval('s'::regclass)", primaryKey: true, generated: false, identity: null },
+              { name: "email", type: "text", nullable: true, default: null, primaryKey: false, generated: false, identity: null },
+              { name: "seq", type: "integer", nullable: false, default: null, primaryKey: false, generated: false, identity: "always" },
+              { name: "lower_email", type: "text", nullable: true, default: "lower(email)", primaryKey: false, generated: true, identity: null },
             ],
           },
           {
@@ -138,7 +142,7 @@ describe("explorer routes", () => {
             name: "v",
             kind: "view",
             estimatedRows: null,
-            columns: [{ name: "id", type: "integer", nullable: true, default: null, primaryKey: false }],
+            columns: [{ name: "id", type: "integer", nullable: true, default: null, primaryKey: false, generated: false, identity: "default" }],
           },
         ],
       });

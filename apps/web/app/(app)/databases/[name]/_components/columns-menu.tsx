@@ -30,7 +30,7 @@ export function ColumnsMenu({ columns, hidden, onToggle }: Props) {
                 disabled={shown && hidden.length === columns.length - 1}
                 onCheckedChange={() => onToggle(column.name)}
               />
-              <Label htmlFor={`column-${index}`} className="min-w-0 flex-1 truncate text-[13px] font-normal">
+              <Label htmlFor={`column-${index}`} className="min-w-0 flex-1 truncate text-sm font-normal">
                 {column.name}
               </Label>
             </div>

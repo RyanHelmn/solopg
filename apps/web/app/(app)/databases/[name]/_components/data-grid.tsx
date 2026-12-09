@@ -2,9 +2,10 @@
 
 import { createColumnHelper, useTable } from "@tanstack/react-table";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { defaultColumnWidth } from "../_lib/column-types";
-import { CHECK_WIDTH, HEADER_HEIGHT, ROW_HEIGHT, gridFeatures, isExpandable, opensPopover, type Cursor, type GridEdit, type Position } from "../_lib/grid";
+import { fittedWidth } from "../_lib/fit-width";
+import { CHECK_WIDTH, HEADER_HEIGHT, ROW_HEIGHT, gridFeatures, isExpandable, opensPopover, tabStop, type Cursor, type GridEdit, type Position } from "../_lib/grid";
 import type { Cell, Column, Sort } from "../_lib/types";
 import { GridHeader } from "./grid-header";
 import { GridRow } from "./grid-row";
@@ -22,6 +23,7 @@ type Props = {
 
 const helper = createColumnHelper<typeof gridFeatures, Cell[]>();
 const PAGE_STEP = 10;
+const INITIAL_FIT_CAP = 400;
 
 export function DataGrid(props: Props) {
   const key = `${props.resetKey ?? ""}\n${props.columns.map((column) => `${column.name}:${column.type}`).join("\n")}`;
@@ -61,6 +63,21 @@ function Grid({ columns, rows, sort = null, onSort, edit = null, emptyMessage = 
   });
   const items = virtualizer.getVirtualItems();
 
+  const fitted = useRef(false);
+  useLayoutEffect(() => {
+    const grid = scrollRef.current;
+    if (fitted.current || !grid?.querySelector("[role=gridcell] [data-value]")) return;
+    fitted.current = true;
+    table.setColumnSizing(
+      Object.fromEntries(
+        columns.map((column, index) => [
+          `c${index}`,
+          Math.max(defaultColumnWidth(column.type), Math.min(fittedWidth(grid, index + (edit ? 2 : 1)), INITIAL_FIT_CAP)),
+        ]),
+      ),
+    );
+  });
+
   const cellId = (row: number, col: number) => `${gridId}-r${row}-c${col}`;
   const cursorRow = cursor === null ? -1 : cursor.id !== null && edit ? edit.meta.findIndex((meta) => meta.id === cursor.id) : cursor.row;
   const active = cursor && cursorRow >= 0 && cursorRow < rows.length && cursor.col < columns.length ? { ...cursor, row: cursorRow } : null;
@@ -81,7 +98,10 @@ function Grid({ columns, rows, sort = null, onSort, edit = null, emptyMessage = 
     virtualizer.scrollToIndex(row, { align: "auto" });
   };
 
-  const canEdit = (row: number) => edit !== null && !edit.locked && edit.meta[row]?.kind !== "deleted";
+  const canEdit = (row: number, col: number) => {
+    const kind = edit?.meta[row]?.kind;
+    return edit !== null && !edit.locked && kind !== undefined && kind !== "deleted" && !edit.readOnly[col];
+  };
 
   const truncatedAt = (row: number, col: number) => {
     const element = document.getElementById(cellId(row, col))?.querySelector("[data-value]");
@@ -89,13 +109,20 @@ function Grid({ columns, rows, sort = null, onSort, edit = null, emptyMessage = 
   };
 
   const startEdit = (row: number, col: number, initial: string) => {
-    if (!canEdit(row)) return;
+    if (!canEdit(row, col)) return;
     place(row, col, opensPopover(columns[col], rows[row][col], truncatedAt(row, col)) ? "viewing" : "editing", initial);
   };
 
-  const finish = (value: Cell | undefined, refocus: boolean) => {
+  const last = { row: rows.length - 1, col: columns.length - 1 };
+
+  const finish = (value: Cell | undefined, refocus: boolean, step?: 1 | -1) => {
     if (active && value !== undefined && !edit?.locked) edit?.onCommit(active.row, active.col, value);
-    setCursor(active && { ...active, mode: "selected" });
+    let next = active && step ? tabStop(active, last, step) : null;
+    while (next && step && !canEdit(next.row, next.col)) next = tabStop(next, last, step);
+    if (next && !opensPopover(columns[next.col], rows[next.row][next.col], truncatedAt(next.row, next.col)))
+      place(next.row, next.col, "editing", rows[next.row][next.col] ?? "");
+    else if (next) select(next.row, next.col);
+    else setCursor(active && { ...active, mode: "selected" });
     if (refocus) scrollRef.current?.focus();
   };
 
@@ -111,19 +138,25 @@ function Grid({ columns, rows, sort = null, onSort, edit = null, emptyMessage = 
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
       if (!active) return;
-      if (event.key === "Enter" && canEdit(active.row)) startEdit(active.row, active.col, rows[active.row][active.col] ?? "");
+      if (event.key === "Enter" && canEdit(active.row, active.col)) startEdit(active.row, active.col, rows[active.row][active.col] ?? "");
       else if (expandable) setViewing(true);
       return;
     }
+    if (event.key === "Tab") {
+      const next = active && tabStop(active, last, event.shiftKey ? -1 : 1);
+      if (!next) return;
+      event.preventDefault();
+      select(next.row, next.col);
+      return;
+    }
     if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
-      if (active && canEdit(active.row)) {
+      if (active && canEdit(active.row, active.col)) {
         event.preventDefault();
         startEdit(active.row, active.col, event.key);
       }
       return;
     }
     const current = active ?? { row: 0, col: 0 };
-    const last = { row: rows.length - 1, col: columns.length - 1 };
     const moves: Record<string, Position> = {
       ArrowDown: { row: Math.min(current.row + 1, last.row), col: current.col },
       ArrowUp: { row: Math.max(current.row - 1, 0), col: current.col },
@@ -177,6 +210,7 @@ function Grid({ columns, rows, sort = null, onSort, edit = null, emptyMessage = 
                   cursor={active?.row === item.index ? active : null}
                   edit={edit}
                   cellId={cellId}
+                  canEdit={canEdit}
                   onSelect={select}
                   onEdit={(row, col) => startEdit(row, col, rows[row][col] ?? "")}
                   onFinish={finish}

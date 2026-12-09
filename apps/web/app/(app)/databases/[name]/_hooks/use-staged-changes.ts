@@ -1,7 +1,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import { toast } from "sonner";
 import { api } from "@/lib/api";
-import { recordSave } from "../_lib/saves";
+import { recordSave, summarizeSave } from "../_lib/saves";
 import {
   addNewRow,
   buildChanges,
@@ -45,6 +46,10 @@ export function useStagedChanges(name: string, table: SchemaTable, scope: string
       ]);
       update(() => ({ staged: emptyStaged, ticked: [] }));
       onSaved();
+      toast.success(`Saved to ${undo.table}: ${summarizeSave({ updated, inserted, deleted })}`);
+    },
+    onError: () => {
+      toast.error("Could not save changes");
     },
   });
 

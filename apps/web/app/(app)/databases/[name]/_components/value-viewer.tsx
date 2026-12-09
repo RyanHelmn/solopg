@@ -16,7 +16,7 @@ export function ValueViewer({ column, value }: { column: Column; value: Cell }) 
         <pre
           tabIndex={0}
           aria-label={label}
-          className="max-h-72 overflow-auto font-sans text-[13px] break-all whitespace-pre-wrap outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="max-h-72 overflow-auto font-sans text-sm break-all whitespace-pre-wrap outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           {value === null ? <span className="text-muted-foreground">NULL</span> : value}
         </pre>

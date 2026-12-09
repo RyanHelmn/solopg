@@ -58,7 +58,7 @@ export function AddFilterForm({ columns, onAdd }: Props) {
         <div className="grid gap-1.5">
           <Label htmlFor="filter-value">Value</Label>
           <Input id="filter-value" autoComplete="off" aria-invalid={errors.value ? true : undefined} {...register("value")} />
-          {errors.value && <p className="text-xs text-destructive">{errors.value.message}</p>}
+          {errors.value && <p className="text-[13px] text-destructive">{errors.value.message}</p>}
         </div>
       )}
       <Button type="submit" size="sm">

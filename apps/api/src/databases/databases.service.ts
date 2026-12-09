@@ -10,6 +10,7 @@ interface DatabaseSummary {
   exposed: boolean;
   parent: string | null;
   registered: boolean;
+  created: string | null;
 }
 
 interface BranchResult extends ConnectionUrls {
@@ -42,7 +43,7 @@ export class DatabasesService {
       .split("\n")
       .filter((line) => line.trim())
       .map((line) => {
-        const [name, owner, size, access, parent, registered] = line.split("\t");
+        const [name, owner, size, access, parent, registered, created] = line.split("\t");
         return {
           name,
           owner,
@@ -50,6 +51,7 @@ export class DatabasesService {
           exposed: access === "exposed",
           parent: parent === "-" ? null : parent,
           registered: registered === "yes",
+          created: created && created !== "-" ? created : null,
         };
       });
   }
@@ -114,9 +116,9 @@ export class DatabasesService {
     return parseConnectionUrls(await this.cli.run(["rotate", name, "--yes"]));
   }
 
-  async startRestore(name: string, time: string): Promise<void> {
+  async startRestore(name: string, time: string, replace: boolean): Promise<void> {
     assertNames(name, `${name}_restored`);
-    await this.cli.run(["restore-db", name, "--time", time, "--start"]);
+    await this.cli.run(["restore-db", name, "--time", time, "--start", ...(replace ? ["--replace", "--yes"] : [])]);
   }
 
   async restore(name: string): Promise<{ state: RestoreState; log: string }> {

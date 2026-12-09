@@ -4,6 +4,7 @@ import { QueryError } from "@/components/query-error";
 import { useConfig } from "../../settings/_hooks/use-config";
 import { useDatabases } from "../_hooks/use-databases";
 import { DatabaseList } from "./database-list";
+import { DatabasesSkeleton } from "./databases-skeleton";
 import { ImportsList } from "./imports-list";
 
 export function DatabasesView() {
@@ -12,7 +13,7 @@ export function DatabasesView() {
   if (databases.error) {
     return <QueryError title="Could not load the databases" error={databases.error} onRetry={() => databases.refetch()} />;
   }
-  if (databases.isPending) return <p className="text-sm text-muted-foreground">Loading databases…</p>;
+  if (databases.isPending) return <DatabasesSkeleton />;
   return (
     <>
       <ImportsList />

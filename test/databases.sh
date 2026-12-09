@@ -92,7 +92,8 @@ row() { $F list | awk -F'\t' -v n="$1" '$1 == n { print $2, $4, $5, $6 }'; }
 t "list row of a created database" [ "$(row app)" = "app private - yes" ]
 t "list row of a branch" [ "$(row app_dev)" = "app_dev private app yes" ]
 t "list size has no space" grep -qE '^[0-9.]+(bytes|kB|MB|GB)$' <<<"$($F list | awk -F'\t' '$1 == "app" { print $3 }')"
-t "list has six fields per row" [ "$($F list | awk -F'\t' 'NF != 6' | wc -l)" = 0 ]
+t "list has seven fields per row" [ "$($F list | awk -F'\t' 'NF != 7' | wc -l)" = 0 ]
+t "list gives the creation time of a created database" grep -qE '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$' <<<"$($F list | awk -F'\t' '$1 == "app" { print $7 }')"
 t "list hides postgres" [ -z "$(row postgres)" ]
 echo "--- 5 refresh"
 tcp "$APW" app app "insert into t values (6)"
@@ -165,7 +166,7 @@ t "pwned was created" [ ! -e /tmp/pwned ]
 t "pigsty.yml changed" cmp /root/pigsty/pigsty.yml /src/test/fixtures/pigsty.yml
 t "hostile database is gone" [ "$(q -c "select count(*) from pg_database where datname='hostile'")" = 1 ]
 q -c $'create database "ho\tst\nx"'
-t "hostile database name stays one row" [ "$($F list | awk -F'\t' 'NF != 6' | wc -l)" = 0 ]
+t "hostile database name stays one row" [ "$($F list | awk -F'\t' 'NF != 7' | wc -l)" = 0 ]
 t "hostile database name adds one row" [ "$($F list | awk -F'\t' '$1 == "ho?st?x"' | wc -l | tr -d ' ')" = 1 ]
 t "hostile database is private" [ "$($F list | awk -F'\t' '$1 == "ho?st?x" { print $4, $5, $6 }')" = "private - no" ]
 echo "--- 11 half-finished create and branch"

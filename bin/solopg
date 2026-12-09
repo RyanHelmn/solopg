@@ -30,6 +30,7 @@ solopg: create, branch and share Postgres databases on a Pigsty server you own
   solopg alerts                      show the alert settings and what the checks say now; 'alerts set' reads KEY=value lines, 'alerts test' sends a test, 'alerts check' is what the timer runs  (run as root)
   solopg backup                      show where backups go and how the last ones went; 'backup s3' moves them to S3-compatible storage, 'backup now' takes a full backup, 'backup passphrase' shows the passphrase  (run as root)
   solopg restore <database> --time "<when>"  copy one database as it was at a UTC time such as "2026-01-31 14:05:00" into a new database <database>_restored; nothing else is touched
+  solopg restore <database> --time "<when>" --replace  put that copy in place of the database instead; its user, password and connection strings stay  (--yes to skip the question)
   solopg restore --all --time "<when>"       put every database back to how it was at that time; current data is kept in /pg/data-backup unless --discard  (run as root, --yes to skip the question)
   solopg update                      install the latest Solopg from GitHub  (run as root)
 EOF

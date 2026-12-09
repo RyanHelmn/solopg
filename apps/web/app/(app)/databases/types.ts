@@ -4,6 +4,7 @@ export type Database = {
   exposed: boolean;
   parent: string | null;
   registered: boolean;
+  created: string | null;
 };
 
 export type ConnectionUrls = { databaseUrl: string; directUrl: string };

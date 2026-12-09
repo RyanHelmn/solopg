@@ -88,7 +88,7 @@ export class DatabasesController {
   @Post(":name/restore")
   @HttpCode(204)
   startRestore(@Param("name") name: string, @Body() body: StartRestoreDto) {
-    return this.databases.startRestore(name, body.time);
+    return this.databases.startRestore(name, body.time, body.replace === true);
   }
 
   @Get(":name/restore")

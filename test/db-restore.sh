@@ -122,6 +122,26 @@ t "a restore after a killed one" $F restore app --time "$OK"
 t "the stale folder was replaced and removed" [ ! -e $SIDE ]
 $F drop app_restored --yes >/dev/null
 
+echo "--- 3b replace"
+rm -f /tmp/restores
+refuse "replace without a terminal or --yes" "no terminal to confirm on" $F restore app --time "$OK" --replace
+PWBEFORE=$(q -d solopg -c "select password_enc from registry where name='app'")
+out=$($F restore app --time "$OK" --replace --yes); echo "$out"
+t "app holds only the row from before" [ "$(q -d app -c "select string_agg(note, ',') from marker")" = before ]
+t "app still belongs to its own user" [ "$(q -c "select pg_get_userbyid(datdba) from pg_database where datname='app'")" = app ]
+t "the table belongs to app" [ "$(q -d app -c "select tableowner from pg_tables where tablename='marker'")" = app ]
+t "the stored password did not change" [ "$(q -d solopg -c "select password_enc from registry where name='app'")" = "$PWBEFORE" ]
+t "the stored password still works" [ "$(PGPASSWORD=$($F url app | sed -n -E 's|^DIRECT_URL=.*://[a-z_]+:([^@]*)@.*|\1|p') /usr/pgsql/bin/psql -h 127.0.0.1 -XAtq -U app -d app -c "select count(*) from marker")" = 1 ]
+t "app accepts connections" [ "$(q -c "select datallowconn from pg_database where datname='app'")" = t ]
+t "no copy, old data or extra user is left" [ "$(q -c "select count(*) from pg_database where datname in ('app_restored','app_replaced')")$(q -c "select count(*) from pg_roles where rolname='app_restored'")$(q -d solopg -c "select count(*) from registry where name='app_restored'")" = 000 ]
+t "it says the connection strings are unchanged" grep -q 'connection strings are unchanged' <<<"$out"
+clean
+out=$($F restore evil --time "$OK" --replace --yes 2>&1) && { echo "FAIL: a replace that cannot be loaded exited 0"; exit 1; }
+t "a failed replace leaves the database as it was" [ "$(q -d evil -c "select count(*) from pg_event_trigger")$(q -c "select datallowconn from pg_database where datname='evil'")" = 1t ]
+clean
+rm -f /tmp/restores
+q -d app -c "insert into marker values ('after')"
+
 printf '#!/bin/bash\nexit 1\n' > /root/pigsty/pgsql-pitr.yml; chmod +x /root/pigsty/pgsql-pitr.yml
 rm -f /tmp/restores
 flock /var/lib/solopg/restore-db/lock sleep 2 &

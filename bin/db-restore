@@ -4,23 +4,27 @@ set -euo pipefail
 . "$(dirname "$(readlink -f "$0")")/lib"
 usage() {
   echo "usage: solopg restore <database> --time \"YYYY-MM-DD HH:MM:SS\"  (UTC; copies that one database into a new database <database>_restored)"
+  echo "       solopg restore <database> --time \"YYYY-MM-DD HH:MM:SS\" --replace [--yes]  (puts that copy in place of the database; its user, password and connection strings stay)"
   echo "       solopg restore --all --time \"YYYY-MM-DD HH:MM:SS\"       (puts the whole server back)"
   exit 1
 }
 DB=${1:-}; shift || usage
-T=; MODE=run
+T=; MODE=run; REPLACE=0; YES=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --time) T=${2:-}; shift 2 || usage ;;
     --start) MODE=start; shift ;;
     --job) MODE=job; shift ;;
     --status) MODE=status; shift ;;
+    --replace) REPLACE=1; shift ;;
+    --yes) YES=1; shift ;;
     *) usage ;;
   esac
 done
 [[ "$DB" != -* ]] || usage
 valid_name "$DB"
 NEW=${DB}_restored
+OLD=${DB}_replaced
 [ ${#NEW} -le 63 ] || { echo "$DB is too long a name: the copy would be called $NEW, which is over 63 characters. Nothing done"; exit 1; }
 refuse_protected "$DB"
 need_root
@@ -75,6 +79,12 @@ absent() {
   [ -z "$have" ] || { echo "$NEW already exists, from an earlier restore or made by hand: delete it first ('solopg drop $NEW'). Nothing done"; exit 1; }
 }
 absent
+if [ $REPLACE = 1 ]; then
+  [ -z "$(P -c "select 1 from pg_database where datname='$OLD'")" ] || { echo "$OLD already exists, left by an earlier restore: delete it first ('drop database $OLD' as postgres). Nothing done"; exit 1; }
+  OWNER=$(db_owner "$DB")
+  echo "this replaces what is in $DB now with how it was at $T UTC"
+  confirm_drop "$DB" "$YES"
+fi
 SIZE=$(P -c "select pg_database_size('$DB') / 1024")
 # shortcut: the room needed is guessed from the size of the database today, twice over (side copy and new database) plus 1 GB for the system databases and replayed changes; upgrade to the size in the backup if databases shrink a lot between backups
 NEED=$((SIZE * 2 + 1048576))
@@ -82,15 +92,17 @@ FREE=$(df -Pk /pg/ | awk 'NR == 2 { print $4 }')
 [ "$FREE" -ge "$NEED" ] || { echo "not enough room to restore $DB: $((NEED / 1024)) MB needed, $((FREE / 1024)) MB free. Free some space first. Nothing done"; exit 1; }
 
 if [ $MODE = start ]; then
+  EXTRA=(); [ $REPLACE = 0 ] || EXTRA=(--replace --yes)
   (umask 077; : > "$LOG")
-  systemd-run --quiet --collect --unit="solopg-restore-$DB" --setenv=HOME=/root --setenv=PATH="$PATH" /usr/local/bin/solopg restore "$DB" --time "$T" --job || { rm -f "$LOG"; echo "could not start the restore in the background: nothing done"; exit 1; }
+  systemd-run --quiet --collect --unit="solopg-restore-$DB" --setenv=HOME=/root --setenv=PATH="$PATH" /usr/local/bin/solopg restore "$DB" --time "$T" --job "${EXTRA[@]}" || { rm -f "$LOG"; echo "could not start the restore in the background: nothing done"; exit 1; }
   echo "restore of $DB started"
   exit 0
 fi
 
 OURS=1
 clean_side
-echo "restoring $DB as it was at $T UTC into a new database, $NEW. $DB itself and the rest of the server are not touched"
+if [ $REPLACE = 1 ]; then echo "restoring $DB as it was at $T UTC. It is built beside $DB first and only swapped in once it is complete"
+else echo "restoring $DB as it was at $T UTC into a new database, $NEW. $DB itself and the rest of the server are not touched"; fi
 # ordering: the replay stops with an error unless a commit later than the target time is in the archive, so make one and have 'check' archive it
 if ! (P -c "select txid_current()" && sudo -u postgres pgbackrest --stanza="$CLUSTER" check) >/dev/null 2>&1; then
   echo "could not archive the latest changes: carrying on, but a time in the last few minutes may not be reachable"
@@ -131,5 +143,27 @@ copy_db "$DB" "$NEW" -h $WORK -p "$PORT" || { echo "the copy into $NEW failed, s
 SR=$(S "$DB" "$ROWS"); NR=$(safe_query "$NEW" "$ROWS")
 echo "rows: $DB at $T UTC=$SR $NEW=$NR"
 [ "$SR" = "$NR" ] || { echo "the row counts differ, so $NEW was removed again"; exit 1; }
+if [ $REPLACE = 1 ]; then
+  echo "putting it in place of $DB"
+  P -d "$NEW" -c "reassign owned by \"$NEW\" to \"$OWNER\"" -c "drop owned by \"$NEW\""
+  P -c "alter database \"$NEW\" owner to \"$OWNER\""
+  P -c "alter database \"$DB\" with allow_connections false"
+  SWAPPED=0
+  for _ in 1 2 3 4 5; do
+    P -c "select pg_terminate_backend(pid) from pg_stat_activity where datname in ('$DB','$NEW') and pid <> pg_backend_pid()" >/dev/null
+    sleep 1
+    if P -c "begin" -c "alter database \"$DB\" rename to \"$OLD\"" -c "alter database \"$NEW\" rename to \"$DB\"" -c "commit" 2>/dev/null; then SWAPPED=1; break; fi
+  done
+  if [ $SWAPPED = 0 ]; then
+    P -c "alter database \"$DB\" with allow_connections true"
+    echo "$DB could not be swapped because something stayed connected to it: $DB is unchanged and $NEW was removed again"
+    exit 1
+  fi
+  MADE=0
+  { P -c "drop role \"$NEW\"" && registry_del "$NEW"; } >/dev/null || echo "the leftover user $NEW could not be removed: run 'drop role $NEW' as postgres"
+  P -c "drop database \"$OLD\" with (force)" || echo "the old data is still there as the database $OLD: run 'drop database $OLD' as postgres to free the space"
+  echo "restore finished: $DB is now as it was at $T UTC. Its user, password and connection strings are unchanged"
+  exit 0
+fi
 echo "restore finished: $NEW holds $DB as it was at $T UTC, with its own user and password. Delete it when you are done ('solopg drop $NEW')"
 if [ $MODE = job ]; then echo "'solopg url $NEW' shows the connection strings"; else urls "$NEW" "$PW"; fi

@@ -111,6 +111,7 @@ You can change the dashboard's port in Settings. The two services restart on the
 | `solopg alerts` | Show the alert settings and what the checks say now (`set`, `test`, `check`) |
 | `solopg backup` | Show where backups go and how the last ones went; `backup s3` moves them to S3-compatible storage, encrypted, `backup now` takes a full backup, `backup passphrase` shows the passphrase |
 | `solopg restore <database> --time "2026-01-31 14:05:00"` | Copy one database as it was at that UTC time, from the backups, into a new database `<database>_restored` with its own user and password. The database itself and the rest of the server are not touched. Also in the dashboard: a database's menu, Restore to a point in time |
+| `solopg restore <database> --time "2026-01-31 14:05:00" --replace` | The same, but the copy is put in place of the database once it is complete: what was in it is replaced, and its user, password and connection strings stay the same. Asks you to type the database name. Also in the dashboard: choose Replace in the restore window |
 | `solopg restore --all --time "2026-01-31 14:05:00"` | Put every database on the server back to how it was at that UTC time, from the backups. Root only, asks you to type the cluster name; the current data is kept in `/pg/data-backup` unless `--discard` |
 | `solopg update` | Install the latest Solopg from GitHub. Your databases, settings and account are kept |
 

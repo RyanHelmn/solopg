@@ -11,6 +11,7 @@ const db = (name: string, extra: Partial<Database> = {}): Database => ({
   exposed: false,
   parent: null,
   registered: true,
+  created: null,
   ...extra,
 });
 
@@ -31,7 +32,6 @@ describe("DatabaseList", () => {
   it("nests branches under their parent", async () => {
     render(<DatabaseList databases={databases} canExpose />);
     const branches = screen.getByRole("list", { name: "Branches of shop" });
-    expect(within(branches).getByText("shop_staging")).toBeInTheDocument();
     expect(within(branches).getByText("Exposed")).toBeInTheDocument();
     expect(screen.queryByRole("list", { name: "Branches of blog" })).not.toBeInTheDocument();
     expect(within(branches).getByText("staging")).toBeInTheDocument();

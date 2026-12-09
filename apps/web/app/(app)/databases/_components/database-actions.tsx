@@ -1,6 +1,6 @@
 "use client";
 
-import { EllipsisIcon, GitBranchIcon, GlobeIcon, HistoryIcon, KeyRoundIcon, LockIcon, RefreshCwIcon, RotateCwIcon, Trash2Icon } from "lucide-react";
+import { EllipsisIcon, GitBranchIcon, GlobeIcon, HistoryIcon, LockIcon, RefreshCwIcon, RotateCwIcon, Trash2Icon } from "lucide-react";
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
@@ -34,14 +34,13 @@ export function DatabaseActions({ database, hasBranches, canExpose }: Props) {
   const close = () => setActive(null);
   const exposeBlocked = !exposed && !canExpose;
   return (
-    <div className="flex gap-2">
+    <div className="flex gap-1">
       <Button variant="outline" size="sm" aria-label={`Connection strings for ${name}`} onClick={() => setActive("urls")}>
-        <KeyRoundIcon aria-hidden />
-        Connection strings
+        Connect
       </Button>
       <DropdownMenu modal={false}>
         <DropdownMenuTrigger asChild>
-          <Button ref={trigger} variant="outline" size="sm" className="px-2" aria-label={`More actions for ${name}`}>
+          <Button ref={trigger} variant="ghost" size="sm" className="px-2" aria-label={`More actions for ${name}`}>
             <EllipsisIcon aria-hidden />
           </Button>
         </DropdownMenuTrigger>

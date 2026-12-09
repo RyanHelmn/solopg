@@ -22,11 +22,11 @@ describe("databases routes", () => {
   afterEach(() => app.close());
 
   it("GET /databases parses the list output", async () => {
-    cli.run.mockResolvedValue("shop\tshop\t8 MB\tprivate\t-\tyes\nshop_dev\tshop_dev\t9 MB\texposed\tshop\tno\n");
+    cli.run.mockResolvedValue("shop\tshop\t8 MB\tprivate\t-\tyes\t2026-12-01T10:00:00Z\nshop_dev\tshop_dev\t9 MB\texposed\tshop\tno\t-\n");
     const res = await request(app.getHttpServer()).get("/databases").expect(200);
     expect(res.body).toEqual([
-      { name: "shop", owner: "shop", size: "8 MB", exposed: false, parent: null, registered: true },
-      { name: "shop_dev", owner: "shop_dev", size: "9 MB", exposed: true, parent: "shop", registered: false },
+      { name: "shop", owner: "shop", size: "8 MB", exposed: false, parent: null, registered: true, created: "2026-12-01T10:00:00Z" },
+      { name: "shop_dev", owner: "shop_dev", size: "9 MB", exposed: true, parent: "shop", registered: false, created: null },
     ]);
     expect(cli.run).toHaveBeenCalledWith(["list"]);
   });
@@ -148,6 +148,13 @@ describe("databases routes", () => {
     cli.run.mockResolvedValue("restore of shop started\n");
     await request(app.getHttpServer()).post("/databases/shop/restore").send({ time: "2026-01-31 14:05:00" }).expect(204);
     expect(cli.run).toHaveBeenCalledWith(["restore-db", "shop", "--time", "2026-01-31 14:05:00", "--start"]);
+  });
+
+  it("POST /databases/:name/restore with replace asks for the database itself to be replaced", async () => {
+    cli.run.mockResolvedValue("restore of shop started\n");
+    await request(app.getHttpServer()).post("/databases/shop/restore").send({ time: "2026-01-31 14:05:00", replace: true }).expect(204);
+    expect(cli.run).toHaveBeenCalledWith(["restore-db", "shop", "--time", "2026-01-31 14:05:00", "--start", "--replace", "--yes"]);
+    await request(app.getHttpServer()).post("/databases/shop/restore").send({ time: "2026-01-31 14:05:00", replace: "--all" }).expect(400);
   });
 
   it("POST /databases/:name/restore refuses a bad time or name, so no option reaches the command", async () => {

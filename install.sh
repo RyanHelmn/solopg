@@ -9,7 +9,8 @@ if [ ! -f "$SRC/bin/solopg" ]; then
   SRC=$(mktemp -d)
   trap 'rm -rf "${SRC:?}"' EXIT
   TAG=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null | sed -n 's/.*"tag_name": *"\([A-Za-z0-9._-]*\)".*/\1/p' | head -1 || true)
-  curl -fsSL "https://github.com/$REPO/archive/refs/${TAG:+tags/$TAG}${TAG:-heads/main}.tar.gz" | tar -xz --strip-components=1 -C "$SRC"
+  REF=${TAG:+tags/$TAG}
+  curl -fsSL "https://github.com/$REPO/archive/refs/${REF:-heads/main}.tar.gz" | tar -xz --strip-components=1 -C "$SRC"
   echo "${TAG:-main}" > "$SRC/VERSION"
   if [ -n "$TAG" ]; then bash "$SRC/install.sh"; exit; fi
 fi

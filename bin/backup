@@ -20,7 +20,7 @@ take() {
 }
 check_values() {
   [[ "$S3_ENDPOINT" =~ ^[A-Za-z0-9.-]{1,253}$ && "$S3_ENDPOINT" == *.* && ! "$S3_ENDPOINT" =~ ^[0-9.]+$ ]] || { echo "the endpoint must be a host name such as s3.eu-central-1.amazonaws.com, without https://: nothing changed"; return 1; }
-  [[ "$S3_REGION" =~ ^[a-z0-9-]{1,32}$ ]] || { echo "the region must be lowercase letters, digits and hyphens (auto for Cloudflare R2): nothing changed"; return 1; }
+  [[ "$S3_REGION" =~ ^[a-z0-9-]{1,32}$ ]] || { echo "the region must be lowercase letters, digits and hyphens, as your storage provider gives it: nothing changed"; return 1; }
   [[ "$S3_BUCKET" =~ ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ ]] || { echo "the bucket name must be 3 to 63 lowercase letters, digits, dots and hyphens: nothing changed"; return 1; }
   [[ "$S3_PATH" =~ ^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$ && ${#S3_PATH} -le 200 && ! "/$S3_PATH/" =~ /\.\.?/ ]] || { echo "the folder must be letters, digits, dots, hyphens and underscores, with / between parts: nothing changed"; return 1; }
   [[ "$S3_KEY" =~ ^[A-Za-z0-9]{1,128}$ ]] || { echo "the access key must be letters and digits: nothing changed"; return 1; }
@@ -84,8 +84,8 @@ case "${1:-}" in
     WAS="$METHOD $S3_ENDPOINT $S3_BUCKET $S3_PATH"
     if [ -t 0 ]; then
       ask() { local v; read -rp "$2 [${!1}]: " v; [ -z "$v" ] || printf -v "$1" '%s' "$v"; }
-      ask S3_ENDPOINT "Endpoint host name (Cloudflare R2: <account id>.r2.cloudflarestorage.com)"
-      ask S3_REGION "Region (auto for Cloudflare R2)"
+      ask S3_ENDPOINT "Endpoint host name, without https://"
+      ask S3_REGION "Region"
       ask S3_BUCKET "Bucket"
       ask S3_PATH "Folder in the bucket"
       ask S3_KEY "Access key"

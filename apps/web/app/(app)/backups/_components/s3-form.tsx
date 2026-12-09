@@ -14,8 +14,8 @@ import { PassphraseDialog } from "./passphrase-dialog";
 type Field = { name: keyof BackupValues; label: string; help: string; type?: string };
 
 const FIELDS: Field[] = [
-  { name: "endpoint", label: "Endpoint", help: "The host name only, for example <account>.r2.cloudflarestorage.com. Leave out https://." },
-  { name: "region", label: "Region", help: "Use auto for Cloudflare R2." },
+  { name: "endpoint", label: "Endpoint", help: "The host name only, for example s3.eu-central-1.amazonaws.com. Leave out https://." },
+  { name: "region", label: "Region", help: "The region your storage provider gives you." },
   { name: "bucket", label: "Bucket", help: "The bucket must already exist." },
   { name: "path", label: "Folder", help: "A folder inside the bucket where the backups are kept." },
   { name: "key", label: "Access key", help: "The access key ID of a key that can read and write the bucket." },

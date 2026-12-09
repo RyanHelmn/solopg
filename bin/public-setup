@@ -30,6 +30,7 @@ grep -q 'does match' <<<"$(openssl x509 -in "$CERT" -noout -checkhost "$PUBLIC_H
 openssl x509 -in "$CERT" -noout -checkend 0 >/dev/null || { echo "the certificate has expired: nothing done"; exit 1; }
 
 cd "$PIGSTY_HOME"
+pigsty_lock
 pigsty_one_pg_hba_list
 SSLNEED=0
 case "$(yml_get pgbouncer_sslmode)" in allow|prefer|require|verify-ca|verify-full) ;; *) SSLNEED=1 ;; esac

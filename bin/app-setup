@@ -67,6 +67,7 @@ HBA="user: $ROLE ,db: solopg ,addr: localhost"
 LOOP="user: all ,db: all ,addr: localhost"
 (
   cd "$PIGSTY_HOME"
+  pigsty_lock
   if ! grep -qF "$HBA" pigsty.yml || ! grep -qF "$LOOP" pigsty.yml; then
     pigsty_one_pg_hba_list
     cp -p pigsty.yml pigsty.yml.solopg.bak

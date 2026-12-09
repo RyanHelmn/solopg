@@ -14,6 +14,7 @@ if [ -n "$H" ] && [ $IPM = 0 ]; then
   [[ "$E" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]] || { echo "DASHBOARD_EMAIL is not an email address: nothing done"; exit 1; }
 fi
 cd "$PIGSTY_HOME"
+pigsty_lock
 [ "$(grep -cE '^ *infra_portal: *(#.*)?$' pigsty.yml)" = 1 ] || { echo "expected exactly one block-style infra_portal in pigsty.yml: nothing done"; exit 1; }
 
 NEW=$(mktemp)

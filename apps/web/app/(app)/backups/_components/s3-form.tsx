@@ -71,7 +71,7 @@ export function S3Form({ backups }: { backups: Backups }) {
               <Input
                 id={`s3-${name}`}
                 type={type}
-                autoComplete="off"
+                autoComplete={type === "password" ? "new-password" : "off"}
                 disabled={disabled || save.isPending}
                 placeholder={name === "secret" && secretStored ? "A secret key is stored" : undefined}
                 aria-invalid={!!errors[name]}
@@ -103,7 +103,10 @@ export function S3Form({ backups }: { backups: Backups }) {
           </Button>
         </div>
       </form>
-      {shown && <PassphraseDialog passphrase={shown.passphrase} onClose={() => setShown(null)} />}
+      {shown && <PassphraseDialog passphrase={shown.passphrase} onClose={() => {
+            setShown(null);
+            save.reset();
+          }} />}
     </section>
   );
 }

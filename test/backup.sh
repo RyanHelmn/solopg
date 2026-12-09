@@ -105,6 +105,9 @@ t "passphrase shown once" grep -qx "passphrase=$PASS" <<<"$out"
 t "note about the local backups" grep -q "/pg/backup stay on this server" <<<"$out"
 t "first full backup started" grep -q -- "--unit=solopg-backup .*/usr/local/bin/solopg backup --job" /tmp/sdrun
 t "passphrase command" [ "$($F backup passphrase)" = "$PASS" ]
+cp $C /root/conf.keep; sed -i "s/^CIPHER_PASS=.*/CIPHER_PASS=it's/" $C
+refuse "a damaged settings file" "could not be read" "" $F backup
+cp /root/conf.keep $C
 out=$($F backup)
 t "method is solopg" grep -qx 'METHOD=solopg' <<<"$out"
 t "secret reported as set" grep -qx 'S3_KEY_SECRET=set' <<<"$out"
@@ -127,6 +130,10 @@ t "the refused folder is not saved" grep -qx "S3_PATH=pgbackrest" $C
 rm /tmp/ls_files
 out=$($F backup s3 <<<"S3_PATH=other/place")
 t "new folder applied" grep -qx "            path: '/other/place'" pigsty.yml
+sed -i "s/^\( *\)s3_region: .*/&\n\n\1# by hand/" pigsty.yml
+$F backup s3 <<<"RETENTION_DAYS=7" >/dev/null
+t "a hand-edited block is replaced whole" [ "$(grep -c '^ *pgbackrest_repo:' pigsty.yml) $(grep -c '^ *s3_key:' pigsty.yml) $(grep -c 'by hand' pigsty.yml)" = "1 1 0" ]
+t "hba list survives the replacement" grep -q "^        pg_hba_rules:" pigsty.yml
 t "backup started for the new folder" test -e /tmp/sdrun
 n "local note on a move between folders" grep -q "/pg/backup" <<<"$out"
 n "passphrase shown for the new folder" grep -q '^passphrase=' <<<"$out"
@@ -139,11 +146,17 @@ t "pigsty.yml restored after the check" cmp pigsty.yml /src/test/fixtures/pigsty
 t "old config applied again" [ "$(wc -l < .calls)" = 2 ]
 t "nothing saved after the check" [ ! -e $C ]
 n "a backup started after the check" test -e /tmp/sdrun
+touch /tmp/check_fail_once
+t "warning that the folder may hold files" grep -q "may now hold files from this attempt" <<<"$($F backup s3 <<<"$GOOD" || true)"
 touch .fail_once
 refuse "a failing playbook" "failed to apply, pigsty.yml was restored" "$GOOD" $F backup s3
 t "pigsty.yml restored after the playbook" cmp pigsty.yml /src/test/fixtures/pigsty.yml
 t "no stray temp files after a failure" [ -z "$(find /etc -maxdepth 1 -name '.solopg-backup*')" ]
 
+exec 8>.solopg.lock; flock 8
+refuse "a change while another command holds pigsty.yml" "another Solopg command is changing pigsty.yml" "$GOOD" $F backup s3
+t "pigsty.yml untouched while locked" cmp pigsty.yml /src/test/fixtures/pigsty.yml
+exec 8>&-
 echo "--- 6 repositories and schedules Solopg did not write"
 fresh; sed -i 's/^\( *\)pg_hba_rules:.*/\1pgbackrest_method: minio\n&/' pigsty.yml; cp pigsty.yml /root/before.yml
 refuse "another repository" "repository 'minio', set up outside Solopg" "$GOOD" $F backup s3

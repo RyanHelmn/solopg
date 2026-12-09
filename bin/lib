@@ -74,6 +74,11 @@ confirm_drop() {
   local a; read -rp "type $1 to drop it: " a </dev/tty
   [ "$a" = "$1" ] || { echo "not confirmed: nothing dropped"; exit 1; }
 }
+pigsty_lock() {
+  # ordering: playbooks are run with 9>&- so Ansible's lingering ssh connection does not keep this lock
+  exec 9>.solopg.lock
+  flock -n 9 || { echo "another Solopg command is changing pigsty.yml: nothing done, try again when it has finished"; exit 1; }
+}
 pigsty_one_pg_hba_list() {
   [ "$(grep -cE '^ *pg_hba_rules: *(\[ *\])? *(#.*)?$' pigsty.yml)" = 1 ] || { echo "expected exactly one block-style pg_hba_rules list in pigsty.yml: nothing done"; exit 1; }
 }
@@ -117,12 +122,12 @@ pgb_apply() {
   ./pgsql.yml -l "$CLUSTER" -t pgbouncer_config,pgbouncer_hba,pgbouncer_user,pgbouncer_reload && pgb_wildcard
 }
 pigsty_apply() {
-  local what=$1; shift
+  local what=$1 LOG; shift
   LOG=$(mktemp)
-  if "$@" >> "$LOG" 2>&1; then rm -f "$LOG"; return 0; fi
+  if "$@" >> "$LOG" 2>&1 9>&-; then rm -f "$LOG"; return 0; fi
   tail -25 "$LOG"
   cp -p pigsty.yml.solopg.bak pigsty.yml
-  if "$@" >> "$LOG" 2>&1; then echo "$what: failed to apply, pigsty.yml was restored and the live config is back as it was (log: $LOG)"
+  if "$@" >> "$LOG" 2>&1 9>&-; then echo "$what: failed to apply, pigsty.yml was restored and the live config is back as it was (log: $LOG)"
   else echo "$what: pigsty.yml was restored from pigsty.yml.solopg.bak but re-applying it failed, so the live config may not match it: check $LOG"; fi
   exit 1
 }

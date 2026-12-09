@@ -4,6 +4,7 @@ set -euo pipefail
 . "$(dirname "$(readlink -f "$0")")/lib"
 need_root
 cd "$PIGSTY_HOME"
+pigsty_lock
 INI=/etc/pgbouncer/pgbouncer.ini
 DB=/etc/pgbouncer/database.txt
 [ -f "$DB" ] || { echo "$DB not found: is pgbouncer installed by Pigsty? nothing done"; exit 1; }

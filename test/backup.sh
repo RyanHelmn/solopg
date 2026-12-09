@@ -62,6 +62,8 @@ echo "--- 2 s3 refuses bad values and changes nothing"
 refuse "an unknown key" "unknown backup setting" "PIGSTY_HOME=/tmp" $F backup s3
 refuse "the passphrase as input" "unknown backup setting" "$GOOD"$'\nCIPHER_PASS=mine' $F backup s3
 refuse "an endpoint with a scheme" "endpoint must be a host name" "${GOOD/acct.r2/https://acct.r2}" $F backup s3
+refuse "an address instead of a name" "endpoint must be a host name" "${GOOD/acct.r2.example.com/127.0.0.1}" $F backup s3
+refuse "a name without a dot" "endpoint must be a host name" "${GOOD/acct.r2.example.com/localhost}" $F backup s3
 refuse "a region with a quote" "region must be" "${GOOD/auto/au\'to}" $F backup s3
 refuse "a bad bucket" "bucket name must be" "${GOOD/my-backups/My_Backups}" $F backup s3
 refuse "a folder that climbs" "folder must be" "$GOOD"$'\nS3_PATH=../x' $F backup s3
@@ -136,6 +138,7 @@ t "a hand-edited block is replaced whole" [ "$(grep -c '^ *pgbackrest_repo:' pig
 t "hba list survives the replacement" grep -q "^        pg_hba_rules:" pigsty.yml
 t "backup started for the new folder" test -e /tmp/sdrun
 n "local note on a move between folders" grep -q "/pg/backup" <<<"$out"
+t "note about the old folder" grep -q "backups in the folder pgbackrest stay in the bucket" <<<"$out"
 n "passphrase shown for the new folder" grep -q '^passphrase=' <<<"$out"
 
 echo "--- 5 a failed check or playbook puts pigsty.yml back"

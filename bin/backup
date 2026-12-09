@@ -19,7 +19,7 @@ take() {
   done
 }
 check_values() {
-  [[ "$S3_ENDPOINT" =~ ^[A-Za-z0-9.-]{1,253}$ ]] || { echo "the endpoint must be a host name such as s3.eu-central-1.amazonaws.com, without https://: nothing changed"; return 1; }
+  [[ "$S3_ENDPOINT" =~ ^[A-Za-z0-9.-]{1,253}$ && "$S3_ENDPOINT" == *.* && ! "$S3_ENDPOINT" =~ ^[0-9.]+$ ]] || { echo "the endpoint must be a host name such as s3.eu-central-1.amazonaws.com, without https://: nothing changed"; return 1; }
   [[ "$S3_REGION" =~ ^[a-z0-9-]{1,32}$ ]] || { echo "the region must be lowercase letters, digits and hyphens (auto for Cloudflare R2): nothing changed"; return 1; }
   [[ "$S3_BUCKET" =~ ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ ]] || { echo "the bucket name must be 3 to 63 lowercase letters, digits, dots and hyphens: nothing changed"; return 1; }
   [[ "$S3_PATH" =~ ^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$ && ${#S3_PATH} -le 200 && ! "/$S3_PATH/" =~ /\.\.?/ ]] || { echo "the folder must be letters, digits, dots, hyphens and underscores, with / between parts: nothing changed"; return 1; }
@@ -162,6 +162,7 @@ EOF
       echo "store that passphrase somewhere that is not this server: the backups in the bucket cannot be restored without it. 'solopg backup passphrase' shows it again (root only)"
     fi
     if [ $MOVED = 1 ]; then
+      if [ "${WAS%% *}" = solopg ]; then echo "the backups in the folder ${WAS##* } stay in the bucket and are no longer cleaned up: remove them once the new folder holds enough history"; fi
       if [ "${WAS%% *}" = local ]; then echo "the backups already in /pg/backup stay on this server's disk; they are no longer added to or cleaned up, so remove them once the bucket holds enough history"; fi
       if start_job; then echo "a first full backup to the bucket has started: 'solopg backup' shows how it went"; else echo "run 'solopg backup now' to take the first full backup"; fi
     fi ;;

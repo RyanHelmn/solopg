@@ -64,15 +64,18 @@ fi
 P -d solopg <<<"set client_min_messages = warning; grant connect on database solopg to $ROLE; create schema if not exists api; alter schema api owner to $ROLE"
 
 HBA="user: $ROLE ,db: solopg ,addr: localhost"
+LOOP="user: all ,db: all ,addr: localhost"
 (
   cd "$PIGSTY_HOME"
-  if ! grep -qF "$HBA" pigsty.yml; then
+  if ! grep -qF "$HBA" pigsty.yml || ! grep -qF "$LOOP" pigsty.yml; then
     pigsty_one_pg_hba_list
     cp -p pigsty.yml pigsty.yml.solopg.bak
-    hba_add pg_hba_rules "{ $HBA ,auth: pwd ,title: 'solopg: api to its own database' ,order: 500 }"
+    grep -qF "$HBA" pigsty.yml || hba_add pg_hba_rules "{ $HBA ,auth: pwd ,title: 'solopg: api to its own database' ,order: 500 }"
+    grep -qF "$LOOP" pigsty.yml || hba_add pg_hba_rules "{ $LOOP ,auth: pwd ,title: 'solopg: explorer to any database from this server' ,order: 510 }"
     pigsty_apply "app-setup" ./pgsql.yml -l "$CLUSTER" -t pg_hba,pg_reload
   fi
   grep -qE "^host +solopg +$ROLE +" /pg/data/pg_hba.conf || { echo "app-setup: /pg/data/pg_hba.conf has no rule letting $ROLE into solopg: check the playbook output"; exit 1; }
+  grep -qE "^host +all +all +127\.0\.0\.1/32 +" /pg/data/pg_hba.conf || { echo "app-setup: /pg/data/pg_hba.conf has no rule letting database users connect from this server: check the playbook output"; exit 1; }
 )
 
 (set -a; . $ENVF; cd $APP && pnpm --filter @solopg/api migrate)

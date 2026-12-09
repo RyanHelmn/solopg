@@ -73,7 +73,9 @@ cp /src/test/fixtures/pigsty.yml /root/pigsty/
 cat > /root/pigsty/pgsql.yml <<'S'
 #!/bin/bash
 echo "pgsql.yml $*" >> /root/calls
-grep -q 'user: solopg_api ,db: solopg ,addr: localhost' pigsty.yml && echo "host solopg solopg_api 127.0.0.1/32 scram-sha-256" > /pg/data/pg_hba.conf
+: > /pg/data/pg_hba.conf
+grep -q 'user: solopg_api ,db: solopg ,addr: localhost' pigsty.yml && echo "host solopg solopg_api 127.0.0.1/32 scram-sha-256" >> /pg/data/pg_hba.conf
+grep -q 'user: all ,db: all ,addr: localhost' pigsty.yml && echo "host all all 127.0.0.1/32 scram-sha-256" >> /pg/data/pg_hba.conf
 exit 0
 S
 chmod +x /root/pigsty/pgsql.yml
@@ -124,6 +126,8 @@ t "cache contents missing" [ -f /opt/solopg-api/apps/web/.next/cache/x/f ]
 t "api hba rule count" [ "$(grep -c 'user: solopg_api ,db: solopg ,addr: localhost ,auth: pwd' /root/pigsty/pigsty.yml)" = 1 ]
 t "hba playbook run count" [ "$(grep -c '^pgsql.yml -l pg-meta -t pg_hba,pg_reload$' $CALLS)" = 1 ]
 t "api hba rule not live" grep -qE '^host +solopg +solopg_api +' /pg/data/pg_hba.conf
+t "loopback hba rule count" [ "$(grep -c 'user: all ,db: all ,addr: localhost ,auth: pwd' /root/pigsty/pigsty.yml)" = 1 ]
+t "loopback hba rule not live" grep -qE '^host +all +all +127\.0\.0\.1/32 +' /pg/data/pg_hba.conf
 
 t "installed version is not recorded" [ "$(cat /opt/solopg/VERSION)" = dev ]
 t "solopg version does not print it" grep -qx 'version=dev' <<<"$(/opt/solopg/bin/solopg.real version)"

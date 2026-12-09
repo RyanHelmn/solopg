@@ -22,14 +22,14 @@ export function TableListItem({ table, selected, onSelect }: Props) {
       title={table.kind === "table" ? undefined : table.kind}
       onClick={onSelect}
       className={cn(
-        "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring",
-        selected && "bg-accent font-medium text-accent-foreground hover:bg-accent",
+        "flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-[13px] text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+        selected && "bg-muted font-medium text-foreground",
       )}
     >
-      <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-      <span className="min-w-0 flex-1 truncate font-mono text-xs">{table.name}</span>
+      <Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+      <span className="min-w-0 flex-1 truncate">{table.name}</span>
       {table.estimatedRows !== null && (
-        <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{formatCompact(table.estimatedRows)}</span>
+        <span className="shrink-0 text-[11px] font-normal text-muted-foreground tabular-nums">{formatCompact(table.estimatedRows)}</span>
       )}
     </button>
   );

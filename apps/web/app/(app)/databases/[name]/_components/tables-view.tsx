@@ -24,7 +24,7 @@ export function TablesView({ name }: { name: string }) {
   const selected = data.tables.find((table) => tableKey(table) === params.table) ?? data.tables[0];
   return (
     <div className="flex h-full min-h-0">
-      <aside className="w-64 shrink-0 border-r">
+      <aside className="w-56 shrink-0 border-r">
         <TableList
           tables={data.tables}
           selectedKey={tableKey(selected)}

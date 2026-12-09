@@ -77,7 +77,7 @@ afterEach(() => {
 
 it("shows the empty state and disables Run until there is SQL", async () => {
   setup(() => json({ results: [], durationMs: 1 }));
-  expect(screen.getByText(/Results appear here/)).toBeInTheDocument();
+  expect(screen.getByText(/Write a query and press/)).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Run" })).toBeDisabled();
   await type("select 1");
   expect(screen.getByRole("button", { name: "Run" })).toBeEnabled();

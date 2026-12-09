@@ -20,12 +20,12 @@ export function GridRow({ widths, columns, row, index, start, width, selectedCol
     <div
       role="row"
       aria-rowindex={index + 2}
-      className="group absolute top-0 left-0 flex border-b hover:bg-muted/60"
+      className="group absolute top-0 left-0 flex border-b border-border/60 hover:bg-muted/50"
       style={{ height: ROW_HEIGHT, width, transform: `translateY(${start}px)` }}
     >
       <div
         role="rowheader"
-        className="sticky left-0 z-[1] shrink-0 border-r bg-background pr-3 text-right text-xs leading-8 text-muted-foreground tabular-nums group-hover:bg-muted"
+        className="sticky left-0 z-[1] shrink-0 border-r border-border/60 bg-background pr-2 text-right text-[11px] leading-8 text-muted-foreground tabular-nums group-hover:bg-muted"
         style={{ width: GUTTER_WIDTH }}
       >
         {index + 1}
@@ -42,9 +42,9 @@ export function GridRow({ widths, columns, row, index, start, width, selectedCol
             aria-selected={selected}
             onClick={() => onSelect(index, col)}
             className={cn(
-              "shrink-0 cursor-default truncate border-r px-3 font-mono text-xs leading-8",
-              isNumericType(column.type) && "text-right",
-              selected && "bg-accent ring-2 ring-primary ring-inset",
+              "shrink-0 cursor-default truncate border-r border-border/60 px-3 text-[13px] leading-8",
+              isNumericType(column.type) && "text-right tabular-nums",
+              selected && "bg-accent/40 ring-1 ring-primary ring-inset",
             )}
             style={{ width: widths[col] }}
           >

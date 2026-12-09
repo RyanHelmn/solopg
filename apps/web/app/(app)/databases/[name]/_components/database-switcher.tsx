@@ -24,8 +24,8 @@ export function DatabaseSwitcher({ current, databases, tab }: Props) {
   return (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
-        <Button type="button" variant="outline" size="sm" aria-label={`Database: ${label(current)}. Switch database`}>
-          <span className="font-mono text-xs">{label(current)}</span>
+        <Button type="button" variant="ghost" size="sm" className="px-2" aria-label={`Database: ${label(current)}. Switch database`}>
+          <span className="font-medium">{label(current)}</span>
           <ChevronsUpDownIcon className="size-3.5 text-muted-foreground" aria-hidden />
         </Button>
       </DropdownMenuTrigger>
@@ -35,7 +35,7 @@ export function DatabaseSwitcher({ current, databases, tab }: Props) {
             <Link
               href={`/databases/${database.name}/${tab}`}
               aria-current={database.name === current.name ? "true" : undefined}
-              className={cn("font-mono text-xs", branch && "pl-6", database.name === current.name && "bg-accent text-accent-foreground")}
+              className={cn("text-[13px]", branch && "pl-6", database.name === current.name && "bg-accent text-accent-foreground")}
             >
               {branch ? database.name.slice((database.parent ?? "").length + 1) : database.name}
             </Link>

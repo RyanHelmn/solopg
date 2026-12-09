@@ -12,7 +12,7 @@ export function AppShell({ email, children }: { email: string; children: ReactNo
         <NavLinks />
         <div className="grid gap-2 md:mt-auto">
           <UpdateNotice />
-          <p className="truncate px-3 font-mono text-xs text-muted-foreground" title={email}>
+          <p className="truncate px-3 text-xs text-muted-foreground" title={email}>
             {email}
           </p>
           <SignOutButton />

@@ -8,9 +8,9 @@ export function FilterChips({ filters, onRemove }: Props) {
     <ul aria-label="Active filters" className="flex flex-wrap items-center gap-1.5">
       {filters.map((filter, index) => (
         <li key={index} className="flex items-center gap-1 rounded-md border bg-muted py-0.5 pr-0.5 pl-2 text-xs">
-          <span className="font-mono">{filter.column}</span>
+          <span className="font-medium">{filter.column}</span>
           <span className="text-muted-foreground">{FILTER_LABELS[filter.op]}</span>
-          {needsValue(filter.op) && <span className="font-mono">{filter.value}</span>}
+          {needsValue(filter.op) && <span>{filter.value}</span>}
           <button
             type="button"
             aria-label={`Remove filter ${describeFilter(filter)}`}

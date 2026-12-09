@@ -19,7 +19,7 @@ export function UnmanagedList({ databases }: { databases: Database[] }) {
           {databases.map(({ name, size }) => (
             <li key={name} className="grid gap-1 px-5 py-3">
               <div className="flex items-center gap-3">
-                <span className="font-mono text-sm">{name}</span>
+                <span className="text-sm">{name}</span>
                 <span className="text-xs">{size}</span>
               </div>
               <p className="text-xs">

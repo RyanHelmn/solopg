@@ -60,7 +60,8 @@ function Grid({ columns, rows, sort = null, onSort, onEndReached, loadingMore = 
     getScrollElement: () => scrollRef.current,
     estimateSize: () => ROW_HEIGHT,
     overscan: 12,
-    scrollPaddingEnd: HEADER_HEIGHT,
+    scrollMargin: HEADER_HEIGHT,
+    scrollPaddingStart: HEADER_HEIGHT,
   });
   const items = virtualizer.getVirtualItems();
   const lastIndex = items.at(-1)?.index ?? -1;
@@ -73,8 +74,12 @@ function Grid({ columns, rows, sort = null, onSort, onEndReached, loadingMore = 
   const active = selected && selected.row < rows.length && selected.col < columns.length ? selected : null;
 
   useEffect(() => {
-    if (active) document.getElementById(cellId(active.row, active.col))?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-  });
+    if (selected) {
+      document
+        .getElementById(`${gridId}-r${selected.row}-c${selected.col}`)
+        ?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    }
+  }, [selected, gridId]);
 
   const select = (row: number, col: number) => {
     setSelected({ row, col });
@@ -143,7 +148,7 @@ function Grid({ columns, rows, sort = null, onSort, onEndReached, loadingMore = 
                   columns={columns}
                   row={rows[item.index]}
                   index={item.index}
-                  start={item.start}
+                  start={item.start - HEADER_HEIGHT}
                   width={width}
                   selectedCol={active?.row === item.index ? active.col : null}
                   cellId={cellId}

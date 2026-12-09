@@ -12,8 +12,8 @@ export function DatabaseRow({ database, hasBranches, canExpose }: Props) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 px-5 py-3">
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-        <span className="font-mono text-sm font-medium">{parent === null ? name : name.slice(parent.length + 1)}</span>
-        {parent !== null && <span className="font-mono text-xs text-muted-foreground">{name}</span>}
+        <span className="text-sm font-medium">{parent === null ? name : name.slice(parent.length + 1)}</span>
+        {parent !== null && <span className="text-xs text-muted-foreground">{name}</span>}
         <AccessBadge exposed={database.exposed} />
         <span className="text-xs text-muted-foreground">{database.size}</span>
       </div>

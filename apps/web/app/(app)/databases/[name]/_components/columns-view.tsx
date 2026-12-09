@@ -5,7 +5,7 @@ export function ColumnsView({ columns }: { columns: SchemaColumn[] }) {
   return (
     <div className="min-h-0 flex-1 overflow-auto">
       <table className="w-full text-sm">
-        <thead className="sticky top-0 bg-muted text-left text-xs text-muted-foreground">
+        <thead className="sticky top-0 bg-background text-left text-xs text-muted-foreground">
           <tr className="border-b">
             <th scope="col" className="px-4 py-2 font-medium">Name</th>
             <th scope="col" className="px-4 py-2 font-medium">Type</th>
@@ -16,11 +16,11 @@ export function ColumnsView({ columns }: { columns: SchemaColumn[] }) {
         </thead>
         <tbody>
           {columns.map((column) => (
-            <tr key={column.name} className="border-b hover:bg-muted/60">
-              <td className="px-4 py-1.5 font-mono text-xs">{column.name}</td>
-              <td className="px-4 py-1.5 font-mono text-xs text-muted-foreground">{column.type}</td>
+            <tr key={column.name} className="border-b border-border/60 hover:bg-muted/50">
+              <td className="px-4 py-1.5 text-[13px] font-medium">{column.name}</td>
+              <td className="px-4 py-1.5 text-[13px] text-muted-foreground">{column.type}</td>
               <td className="px-4 py-1.5 text-xs">{column.nullable ? "Yes" : "No"}</td>
-              <td className="px-4 py-1.5 font-mono text-xs">
+              <td className="px-4 py-1.5 text-[13px]">
                 {column.default ?? <span className="text-muted-foreground">None</span>}
               </td>
               <td className="px-4 py-1.5 text-xs">

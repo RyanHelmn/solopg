@@ -2,6 +2,7 @@
 
 import { XIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { isJsonType } from "../_lib/column-types";
 import type { Cell, Column } from "../_lib/types";
 import { CopyValueButton } from "./copy-value-button";
@@ -20,11 +21,11 @@ export function CellViewer({ column, value, onClose }: { column: Column; value: 
     <aside
       aria-label={`Value of ${column.name}`}
       onKeyDown={(event) => event.key === "Escape" && onClose()}
-      className="flex w-96 max-w-[45%] shrink-0 flex-col border-l bg-card"
+      className="flex w-80 max-w-[45%] shrink-0 flex-col border-l bg-background"
     >
       <div className="flex items-start justify-between gap-2 border-b px-4 py-3">
         <div className="min-w-0">
-          <h2 className="truncate font-mono text-sm font-medium">{column.name}</h2>
+          <h2 className="truncate text-sm font-medium">{column.name}</h2>
           <p className="truncate text-xs text-muted-foreground">{column.type}</p>
         </div>
         <div className="flex shrink-0 gap-1">
@@ -36,7 +37,10 @@ export function CellViewer({ column, value, onClose }: { column: Column; value: 
       </div>
       <pre
         tabIndex={0}
-        className="min-h-0 flex-1 overflow-auto p-4 font-mono text-xs break-all whitespace-pre-wrap outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+        className={cn(
+          "min-h-0 flex-1 overflow-auto p-4 break-all whitespace-pre-wrap outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+          isJsonType(column.type) ? "font-mono text-xs" : "font-sans text-[13px]",
+        )}
       >
         {value === null ? <span className="text-muted-foreground">NULL</span> : displayValue(column, value)}
       </pre>

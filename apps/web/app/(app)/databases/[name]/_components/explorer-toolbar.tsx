@@ -34,23 +34,23 @@ export function ExplorerToolbar({
   onExport,
 }: Props) {
   return (
-    <div className="grid gap-2 border-b px-4 py-2.5">
+    <div className="grid gap-1.5 border-b px-3 py-1.5">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <h1 className="min-w-0 truncate font-mono text-sm font-medium">
-          <span className="text-muted-foreground">{table.schema}.</span>
+        <h1 className="min-w-0 truncate pl-1 text-sm font-medium">
+          {table.schema !== "public" && <span className="font-normal text-muted-foreground">{table.schema}.</span>}
           {table.name}
         </h1>
         {table.kind !== "table" && <Badge>{table.kind}</Badge>}
         <ViewSwitch view={view} onChange={onViewChange} />
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex items-center gap-1 text-muted-foreground">
           {view === "data" && <AddFilter columns={table.columns} onAdd={(filter) => onFiltersChange([...filters, filter])} />}
-          <Button type="button" variant="outline" size="sm" onClick={onRefresh} aria-label="Refresh" title="Refresh">
+          <Button type="button" variant="ghost" size="sm" className="px-2" onClick={onRefresh} aria-label="Refresh" title="Refresh">
             <RefreshCwIcon className={refreshing ? "animate-spin" : undefined} aria-hidden />
           </Button>
           {view === "data" && (
             <Button
               type="button"
-              variant="outline"
+              variant="ghost"
               size="sm"
               disabled={!canExport}
               title="Exports the rows loaded so far"

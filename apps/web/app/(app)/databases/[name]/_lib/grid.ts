@@ -6,7 +6,7 @@ export const gridFeatures = tableFeatures({ columnSizingFeature, columnResizingF
 export type GridTable = ReactTable<typeof gridFeatures, Cell[]>;
 
 export const ROW_HEIGHT = 32;
-export const HEADER_HEIGHT = 44;
-export const GUTTER_WIDTH = 56;
+export const HEADER_HEIGHT = 34;
+export const GUTTER_WIDTH = 44;
 
 export type Position = { row: number; col: number };

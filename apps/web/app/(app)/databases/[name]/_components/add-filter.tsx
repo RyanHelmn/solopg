@@ -15,7 +15,7 @@ export function AddFilter({ columns, onAdd }: Props) {
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button type="button" variant="outline" size="sm">
+        <Button type="button" variant="ghost" size="sm">
           <ListFilterIcon aria-hidden />
           Add filter
         </Button>

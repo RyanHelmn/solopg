@@ -36,9 +36,8 @@ export function ExplorerToolbar({
   return (
     <div className="grid gap-1.5 border-b px-3 py-1.5">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <h1 className="min-w-0 truncate pl-1 text-sm font-medium">
-          {table.schema !== "public" && <span className="font-normal text-muted-foreground">{table.schema}.</span>}
-          {table.name}
+        <h1 className="sr-only">
+          {table.schema}.{table.name}
         </h1>
         {table.kind !== "table" && <Badge>{table.kind}</Badge>}
         <ViewSwitch view={view} onChange={onViewChange} />

@@ -45,7 +45,6 @@ export function NewBranchDialog({ database, canExpose, onCreated, onClose }: Pro
         <Label htmlFor="branch-name">Branch name</Label>
         <Input
           id="branch-name"
-          className="font-mono"
           autoComplete="off"
           disabled={create.isPending}
           aria-invalid={!!errors.name}
@@ -54,7 +53,7 @@ export function NewBranchDialog({ database, canExpose, onCreated, onClose }: Pro
         />
         <p id="branch-name-hint" className="text-sm text-muted-foreground">
           Will be created as{" "}
-          <span className="font-mono text-foreground">
+          <span className="text-foreground">
             {database}_{name || "<branch>"}
           </span>
         </p>

@@ -19,7 +19,7 @@ export function TunnelDialog({ port, onClose }: { port: string; onClose: () => v
         </div>
         <p className="text-sm">
           Close your tunnel, run the command above on your own machine, then open{" "}
-          <a href={url} className="font-mono underline">
+          <a href={url} className="underline">
             {url}
           </a>
           .

@@ -161,7 +161,7 @@ export function SettingsForm({ config }: { config: Record<string, string> }) {
               <div className="grid gap-2 py-5 sm:grid-cols-[14rem_1fr] sm:gap-6">
                 <p className="text-sm font-medium">Pigsty directory</p>
                 <div className="grid gap-2">
-                  <p className="font-mono text-sm break-all">{config.PIGSTY_HOME}</p>
+                  <p className="text-sm break-all">{config.PIGSTY_HOME}</p>
                   <p className="text-sm text-muted-foreground">
                     Where Pigsty is installed. Solopg edits pigsty.yml in this folder. It cannot be changed here: run{" "}
                     <code className="font-mono">solopg config set PIGSTY_HOME</code> on the server.
@@ -177,7 +177,7 @@ export function SettingsForm({ config }: { config: Record<string, string> }) {
                   <div key={key} className="grid gap-2 py-5 sm:grid-cols-[14rem_1fr] sm:gap-6">
                     <p className="text-sm font-medium">{label}</p>
                     <div className="grid gap-2">
-                      <p className="font-mono text-sm break-all">{config[key] || empty}</p>
+                      <p className="text-sm break-all">{config[key] || empty}</p>
                       <p className="text-sm text-muted-foreground">{hosted && hostedHelp ? hostedHelp : help}</p>
                     </div>
                   </div>
@@ -189,7 +189,6 @@ export function SettingsForm({ config }: { config: Record<string, string> }) {
                     <div className="grid gap-2">
                       <Input
                         id={key}
-                        className="font-mono"
                         autoComplete="off"
                         readOnly={update.isPending}
                         aria-invalid={!!errors[key]}

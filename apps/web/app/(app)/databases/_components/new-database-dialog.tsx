@@ -37,7 +37,6 @@ export function NewDatabaseDialog({ onCreated, onClose }: Props) {
         <Label htmlFor="database-name">Database name</Label>
         <Input
           id="database-name"
-          className="font-mono"
           autoComplete="off"
           disabled={create.isPending}
           aria-invalid={!!errors.name}
@@ -47,7 +46,7 @@ export function NewDatabaseDialog({ onCreated, onClose }: Props) {
         <p id="database-name-hint" className="text-sm text-muted-foreground">
           {name && name !== typed ? (
             <>
-              Will be created as <span className="font-mono text-foreground">{name}</span>
+              Will be created as <span className="text-foreground">{name}</span>
             </>
           ) : (
             "Spaces and capitals are converted, so My Database becomes my_database."

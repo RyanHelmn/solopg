@@ -1,4 +1,4 @@
-import { ArrowDownIcon, ArrowUpIcon } from "lucide-react";
+import { ArrowDownIcon, ArrowUpDownIcon, ArrowUpIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { isNumericType } from "../_lib/column-types";
 import { GUTTER_WIDTH, HEADER_HEIGHT, type GridTable } from "../_lib/grid";
@@ -25,11 +25,12 @@ export function GridHeader({ table, columns, sort, onSort }: Props) {
         const column = columns[index];
         const numeric = isNumericType(column.type);
         const active = sort?.column === column.name;
+        const SortIcon = !active ? ArrowUpDownIcon : sort.dir === "asc" ? ArrowUpIcon : ArrowDownIcon;
         const label = (
           <span className={cn("flex w-full min-w-0 items-center gap-1.5", numeric && "justify-end")}>
             <span className="truncate text-xs font-medium">{column.name}</span>
             <span className="min-w-0 shrink-[4] truncate text-[11px] font-normal text-muted-foreground">{column.type}</span>
-            {active && (sort.dir === "asc" ? <ArrowUpIcon className="size-3 shrink-0" aria-hidden /> : <ArrowDownIcon className="size-3 shrink-0" aria-hidden />)}
+            {onSort && <SortIcon className={cn("size-3.5 shrink-0", active ? "text-primary" : "text-muted-foreground/50 group-hover:text-foreground")} aria-hidden />}
           </span>
         );
         return (
@@ -45,7 +46,8 @@ export function GridHeader({ table, columns, sort, onSort }: Props) {
               <button
                 type="button"
                 onClick={() => onSort(column.name)}
-                className="flex h-full w-full items-center px-3 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                title={`Sort by ${column.name}`}
+                className="group flex h-full w-full items-center px-3 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
               >
                 {label}
               </button>

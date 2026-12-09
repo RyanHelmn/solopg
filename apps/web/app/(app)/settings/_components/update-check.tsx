@@ -15,7 +15,7 @@ export function UpdateCheck() {
       <div className="grid gap-2 rounded-lg border bg-card px-5 py-5 sm:grid-cols-[14rem_1fr] sm:gap-6">
         <p className="text-sm font-medium">Installed version</p>
         <div className="grid gap-2">
-          <p className="font-mono text-sm break-all">{data ? data.installed || "Unknown" : "…"}</p>
+          <p className="text-sm break-all">{data ? data.installed || "Unknown" : "…"}</p>
           <p aria-live="polite" className="text-sm text-muted-foreground">
             {check.error ? (
               <span className="text-destructive">{check.error.message}</span>

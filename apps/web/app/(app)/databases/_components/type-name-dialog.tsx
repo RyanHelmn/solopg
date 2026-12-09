@@ -45,9 +45,9 @@ export function TypeNameDialog({ name, title, description, submitLabel, pending,
     >
       <div className="grid gap-2">
         <Label htmlFor="confirm-name">
-          Type <span className="font-mono">{name}</span> to confirm
+          Type <span className="font-medium text-foreground">{name}</span> to confirm
         </Label>
-        <Input id="confirm-name" className="font-mono" autoComplete="off" disabled={pending} {...register("confirm")} />
+        <Input id="confirm-name" autoComplete="off" disabled={pending} {...register("confirm")} />
       </div>
     </MutationDialog>
   );

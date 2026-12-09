@@ -77,4 +77,12 @@
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
   }
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  a[href],
+  summary,
+  select:not(:disabled),
+  label[for] {
+    cursor: pointer;
+  }
 }

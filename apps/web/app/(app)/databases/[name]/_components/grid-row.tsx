@@ -42,7 +42,7 @@ export function GridRow({ widths, columns, row, index, start, width, selectedCol
             aria-selected={selected}
             onClick={() => onSelect(index, col)}
             className={cn(
-              "shrink-0 cursor-default truncate border-r border-border/60 px-3 text-[13px] leading-8",
+              "shrink-0 cursor-pointer truncate border-r border-border/60 px-3 text-[13px] leading-8",
               isNumericType(column.type) && "text-right tabular-nums",
               selected && "bg-accent/40 ring-1 ring-primary ring-inset",
             )}

@@ -316,34 +316,46 @@ describe("explorer routes", () => {
     const route = "/databases/shop/explorer/changes";
     const setup = () => [result({}), result({}), result({})];
 
-    function queueCatalog(kind = "r", keys: string[] = ["id"]) {
+    type Col = [name: string, generated?: string, identity?: string];
+    const plain: Col[] = [["id"], ["name"], ["bio"]];
+
+    function queueCatalog(kind = "r", keys: string[] = ["id"], cols: Col[] = plain) {
       for (const r of setup()) t.pgSession.query.mockResolvedValueOnce([r]);
       t.pgSession.query
-        .mockResolvedValueOnce([result({ rows: [["id", kind], ["name", kind], ["bio", kind]] })])
+        .mockResolvedValueOnce([result({ rows: cols.map(([name, generated = "", identity = ""]) => [name, kind, generated, identity]) })])
         .mockResolvedValueOnce([result({ rows: keys.map((k) => [k]) })]);
     }
 
     const written = () => t.pgSession.query.mock.calls.slice(5, -1);
+    const post = (body: object) => request(app.getHttpServer()).post(route).send({ schema: "public", table: "users", ...body });
+    const ok = (rowCount: number, rows: (string | null)[][] = []) => [result({ rowCount, rows })];
 
-    it("applies deletes, then updates, then inserts in one transaction", async () => {
+    it("applies deletes, then updates, then inserts in one transaction and returns the undo body", async () => {
       queueCatalog();
       t.pgSession.query
-        .mockResolvedValueOnce([result({ command: "DELETE", rowCount: 1 })])
-        .mockResolvedValueOnce([result({ command: "UPDATE", rowCount: 1 })])
-        .mockResolvedValueOnce([result({ command: "INSERT", rowCount: 1 })])
-        .mockResolvedValueOnce([result({ command: "INSERT", rowCount: 1 })]);
-      const res = await request(app.getHttpServer())
-        .post(route)
-        .send({
+        .mockResolvedValueOnce(ok(1, [["9", "Zed", null]]))
+        .mockResolvedValueOnce(ok(1, [["Old"]]))
+        .mockResolvedValueOnce(ok(1))
+        .mockResolvedValueOnce(ok(1, [["11"]]))
+        .mockResolvedValueOnce(ok(1, [["12"]]));
+      const res = await post({
+        inserts: [{ name: "Ann", bio: null }, {}],
+        updates: [{ key: { id: "7" }, set: { name: "Bo" } }],
+        deletes: [{ key: { id: "9" } }],
+      }).expect(200);
+      expect(res.headers["cache-control"]).toBe("no-store");
+      expect(res.body).toEqual({
+        updated: 1,
+        inserted: 2,
+        deleted: 1,
+        undo: {
           schema: "public",
           table: "users",
-          inserts: [{ name: "Ann", bio: null }, {}],
-          updates: [{ key: { id: "7" }, set: { name: "Bo" } }],
-          deletes: [{ key: { id: "9" } }],
-        })
-        .expect(200);
-      expect(res.headers["cache-control"]).toBe("no-store");
-      expect(res.body).toEqual({ updated: 1, inserted: 2, deleted: 1 });
+          updates: [{ key: { id: "7" }, set: { name: "Old" } }],
+          inserts: [{ id: "9", name: "Zed", bio: null }],
+          deletes: [{ key: { id: "12" } }, { key: { id: "11" } }],
+        },
+      });
       expect(sqlOf(t).slice(0, 4)).toEqual([
         "set statement_timeout = 30000",
         "set client_connection_check_interval = 1000",
@@ -352,30 +364,113 @@ describe("explorer routes", () => {
       ]);
       expect(t.pgSession.query.mock.calls[3]).toEqual([expect.any(String), ["public", "users"]]);
       expect(written()).toEqual([
-        ['delete from "public"."users" where "id" = $1', ["9"]],
+        ['delete from "public"."users" where "id" = $1 returning "id", "name", "bio"', ["9"]],
+        ['select "name" from "public"."users" where "id" = $1 for update', ["7"]],
         ['update "public"."users" set "name" = $1 where "id" = $2', ["Bo", "7"]],
-        ['insert into "public"."users" ("name", "bio") values ($1, $2)', ["Ann", null]],
-        ['insert into "public"."users" default values', []],
+        ['insert into "public"."users" ("name", "bio") values ($1, $2) returning "id"', ["Ann", null]],
+        ['insert into "public"."users" default values returning "id"', []],
       ]);
       expect(sqlOf(t).at(-1)).toBe("commit");
+    });
+
+    it("undoes an update that changes a primary key column with the key after the update", async () => {
+      queueCatalog("r", ["a", "b"], [["a"], ["b"], ["name"]]);
+      t.pgSession.query.mockResolvedValueOnce(ok(1, [["1", "Old"]])).mockResolvedValueOnce(ok(1));
+      const res = await post({ updates: [{ key: { a: "1", b: "2" }, set: { a: "10", name: "New" } }] }).expect(200);
+      expect(res.body.undo).toEqual({
+        schema: "public",
+        table: "users",
+        updates: [{ key: { a: "10", b: "2" }, set: { a: "1", name: "Old" } }],
+        inserts: [],
+        deletes: [],
+      });
+      expect(written()[0]).toEqual(['select "a", "name" from "public"."users" where "a" = $1 and "b" = $2 for update', ["1", "2"]]);
+    });
+
+    it("keeps null old values in the undo body", async () => {
+      queueCatalog();
+      t.pgSession.query.mockResolvedValueOnce(ok(1, [[null]])).mockResolvedValueOnce(ok(1));
+      const res = await post({ updates: [{ key: { id: "1" }, set: { bio: "x" } }] }).expect(200);
+      expect(res.body.undo.updates).toEqual([{ key: { id: "1" }, set: { bio: null } }]);
+    });
+
+    it("undoes a delete with an insert that leaves out stored generated columns and keeps identity ids", async () => {
+      queueCatalog("r", ["id"], [["id", "", "a"], ["name"], ["upper_name", "s"]]);
+      t.pgSession.query.mockResolvedValueOnce(ok(1, [["9", "zed", "ZED"]]));
+      const res = await post({ deletes: [{ key: { id: "9" } }] }).expect(200);
+      expect(written()[0]![0]).toBe('delete from "public"."users" where "id" = $1 returning "id", "name", "upper_name"');
+      expect(res.body.undo.inserts).toEqual([{ id: "9", name: "zed" }]);
+    });
+
+    it("adds overriding system value to an insert naming a generated-always identity column", async () => {
+      queueCatalog("r", ["id"], [["id", "", "a"], ["name"]]);
+      t.pgSession.query.mockResolvedValueOnce(ok(1, [["5"]]));
+      await post({ inserts: [{ id: "5", name: "x" }] }).expect(200);
+      expect(written()[0]).toEqual([
+        'insert into "public"."users" ("id", "name") overriding system value values ($1, $2) returning "id"',
+        ["5", "x"],
+      ]);
+    });
+
+    it("does not override a by-default identity column", async () => {
+      queueCatalog("r", ["id"], [["id", "", "d"], ["name"]]);
+      t.pgSession.query.mockResolvedValueOnce(ok(1, [["5"]]));
+      await post({ inserts: [{ id: "5" }] }).expect(200);
+      expect(written()[0]![0]).toBe('insert into "public"."users" ("id") values ($1) returning "id"');
+    });
+
+    it.each([
+      [{ inserts: [{ upper_name: "X" }] }],
+      [{ updates: [{ key: { id: "1" }, set: { upper_name: "X" } }] }],
+    ])("rejects writing a stored generated column: %j", async (changes) => {
+      queueCatalog("r", ["id"], [["id"], ["upper_name", "s"]]);
+      const res = await post(changes).expect(400);
+      expect(res.body.message).toBe("Column upper_name of table public.users is generated and cannot be written");
+      expect(sqlOf(t).filter((text) => /^(insert|update|delete|select ")/.test(text))).toEqual([]);
+    });
+
+    it("posting the returned undo body reverses the save", async () => {
+      queueCatalog();
+      t.pgSession.query
+        .mockResolvedValueOnce(ok(1, [["9", "Zed", null]]))
+        .mockResolvedValueOnce(ok(1, [["Old"]]))
+        .mockResolvedValueOnce(ok(1))
+        .mockResolvedValueOnce(ok(1, [["11"]]));
+      const first = await post({
+        inserts: [{ name: "Ann" }],
+        updates: [{ key: { id: "7" }, set: { name: "Bo" } }],
+        deletes: [{ key: { id: "9" } }],
+      }).expect(200);
+
+      t.pgSession.query.mockClear();
+      queueCatalog();
+      t.pgSession.query
+        .mockResolvedValueOnce(ok(1, [["11", "Ann", null]]))
+        .mockResolvedValueOnce(ok(1, [["Bo"]]))
+        .mockResolvedValueOnce(ok(1))
+        .mockResolvedValueOnce(ok(1, [["9"]]));
+      const second = await request(app.getHttpServer()).post(route).send(first.body.undo).expect(200);
+      expect(written()).toEqual([
+        ['delete from "public"."users" where "id" = $1 returning "id", "name", "bio"', ["11"]],
+        ['select "name" from "public"."users" where "id" = $1 for update', ["7"]],
+        ['update "public"."users" set "name" = $1 where "id" = $2', ["Old", "7"]],
+        ['insert into "public"."users" ("id", "name", "bio") values ($1, $2, $3) returning "id"', ["9", "Zed", null]],
+      ]);
+      expect(second.body.undo.inserts).toEqual([{ id: "11", name: "Ann", bio: null }]);
     });
 
     it("rolls everything back when an update matches no row", async () => {
       queueCatalog();
       t.pgSession.query
-        .mockResolvedValueOnce([result({ command: "UPDATE", rowCount: 1 })])
-        .mockResolvedValueOnce([result({ command: "UPDATE", rowCount: 0 })]);
-      const res = await request(app.getHttpServer())
-        .post(route)
-        .send({
-          schema: "public",
-          table: "users",
-          updates: [
-            { key: { id: "1" }, set: { name: "a" } },
-            { key: { id: "2" }, set: { name: "b" } },
-          ],
-        })
-        .expect(400);
+        .mockResolvedValueOnce(ok(1, [["x"]]))
+        .mockResolvedValueOnce(ok(1))
+        .mockResolvedValueOnce(ok(0));
+      const res = await post({
+        updates: [
+          { key: { id: "1" }, set: { name: "a" } },
+          { key: { id: "2" }, set: { name: "b" } },
+        ],
+      }).expect(400);
       expect(res.body.message).toBe("A row you changed no longer exists (key id=2). Nothing was saved.");
       expect(sqlOf(t).at(-1)).toBe("rollback");
       expect(sqlOf(t)).not.toContain("commit");

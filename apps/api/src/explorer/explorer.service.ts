@@ -1,8 +1,8 @@
 import { BadRequestException, HttpException, Inject, Injectable } from "@nestjs/common";
 import { SolopgCliService } from "../cli/solopg-cli.service.js";
 import { parseConnectionUrls } from "../databases/connection-urls.js";
-import { buildDeleteSql, buildInsertSql, buildUpdateSql } from "./changes-sql.js";
-import type { ChangesDto } from "./dto/changes.dto.js";
+import { buildDeleteSql, buildInsertSql, buildSelectSql, buildUpdateSql } from "./changes-sql.js";
+import type { ChangeDelete, ChangesDto, ChangeUpdate } from "./dto/changes.dto.js";
 import type { RowsDto } from "./dto/rows.dto.js";
 import { PG_CONNECT, type PgConnect, type PgCredentials, type PgSession } from "./pg-connection.js";
 import type { PgField, PgResult } from "./result-collector.js";
@@ -30,11 +30,12 @@ where c.relkind in ('r', 'v', 'm', 'p', 'f')
 order by n.nspname, c.relname, a.attnum`;
 
 const COLUMNS_SQL = `
-select a.attname, c.relkind::text
+select a.attname, c.relkind::text, a.attgenerated::text, a.attidentity::text
 from pg_catalog.pg_class c
 join pg_catalog.pg_namespace n on n.oid = c.relnamespace
 join pg_catalog.pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
-where n.nspname = $1 and c.relname = $2 and c.relkind in ('r', 'v', 'm', 'p', 'f')`;
+where n.nspname = $1 and c.relname = $2 and c.relkind in ('r', 'v', 'm', 'p', 'f')
+order by a.attnum`;
 
 const PRIMARY_KEY_SQL = `
 select a.attname
@@ -191,7 +192,10 @@ export class ExplorerService {
         }
         const kind = RELATION_KINDS[known.rows[0]![1]!];
         if (kind) throw new BadRequestException(`${schema}.${table} is ${kind} and cannot be edited here`);
-        const columns = new Set(known.rows.map(([column]) => column!));
+        const columnNames = known.rows.map(([column]) => column!);
+        const columns = new Set(columnNames);
+        const generated = new Set(known.rows.filter(([, , stored]) => stored).map(([column]) => column!));
+        const alwaysIdentity = known.rows.filter(([, , , identity]) => identity === "a").map(([column]) => column!);
         const [keys] = await session.query(PRIMARY_KEY_SQL, [schema, table]);
         const primaryKey = keys.rows.map(([column]) => column!);
         if (!primaryKey.length) {
@@ -213,6 +217,9 @@ export class ExplorerService {
             if (!columns.has(column)) {
               throw new BadRequestException(`Column ${column} does not exist in table ${schema}.${table}`);
             }
+            if (generated.has(column)) {
+              throw new BadRequestException(`Column ${column} of table ${schema}.${table} is generated and cannot be written`);
+            }
             if (value !== null && typeof value !== "string") {
               throw new BadRequestException(`The value for column ${column} must be text or null`);
             }
@@ -226,20 +233,51 @@ export class ExplorerService {
         for (const row of inserts) checkValues(row);
         for (const { key } of deletes) checkKey(key);
 
-        const writeOne = async (built: { text: string; values: (string | null)[] }, key: Record<string, string>) => {
-          const [written] = await session.query(built.text, built.values);
-          if (written.rowCount !== 1) {
-            const shown = primaryKey.map((column) => `${column}=${key[column]}`).join(", ");
-            throw new BadRequestException(`A row you changed no longer exists (key ${shown}). Nothing was saved.`);
-          }
+        const gone = (key: Record<string, string>) => {
+          const shown = primaryKey.map((column) => `${column}=${key[column]}`).join(", ");
+          return new BadRequestException(`A row you changed no longer exists (key ${shown}). Nothing was saved.`);
         };
-        for (const { key } of deletes) await writeOne(buildDeleteSql(schema, table, primaryKey, key), key);
-        for (const { key, set } of updates) await writeOne(buildUpdateSql(schema, table, primaryKey, key, set), key);
-        for (const row of inserts) {
-          const built = buildInsertSql(schema, table, row);
-          await session.query(built.text, built.values);
+        const undo = {
+          schema,
+          table,
+          updates: [] as ChangeUpdate[],
+          inserts: [] as Record<string, string | null>[],
+          deletes: [] as ChangeDelete[],
+        };
+        for (const { key } of deletes) {
+          const built = buildDeleteSql(schema, table, primaryKey, key, columnNames);
+          const [written] = await session.query(built.text, built.values);
+          if (written.rowCount !== 1) throw gone(key);
+          const row: Record<string, string | null> = {};
+          columnNames.forEach((column, index) => {
+            if (!generated.has(column)) row[column] = written.rows[0]![index]!;
+          });
+          undo.inserts.push(row);
         }
-        return { updated: updates.length, inserted: inserts.length, deleted: deletes.length };
+        for (const { key, set } of updates) {
+          const columnsSet = Object.keys(set);
+          const old = buildSelectSql(schema, table, primaryKey, key, columnsSet);
+          const [found] = await session.query(old.text, old.values);
+          if (found.rows.length !== 1) throw gone(key);
+          const built = buildUpdateSql(schema, table, primaryKey, key, set);
+          const [written] = await session.query(built.text, built.values);
+          if (written.rowCount !== 1) throw gone(key);
+          const after: Record<string, string> = {};
+          for (const column of primaryKey) after[column] = set[column] ?? key[column]!;
+          undo.updates.push({
+            key: after,
+            set: Object.fromEntries(columnsSet.map((column, index) => [column, found.rows[0]![index]!])),
+          });
+        }
+        for (const row of inserts) {
+          const built = buildInsertSql(schema, table, row, primaryKey, alwaysIdentity);
+          const [written] = await session.query(built.text, built.values);
+          undo.deletes.push({ key: Object.fromEntries(primaryKey.map((column, index) => [column, written.rows[0]![index]!])) });
+        }
+        undo.updates.reverse();
+        undo.inserts.reverse();
+        undo.deletes.reverse();
+        return { updated: updates.length, inserted: inserts.length, deleted: deletes.length, undo };
       });
     } catch (error) {
       if (!isDatabaseError(error)) throw error;

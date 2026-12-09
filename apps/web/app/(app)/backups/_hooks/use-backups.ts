@@ -30,6 +30,15 @@ export type S3Body = {
   retentionDays: number;
 };
 
+export function restoreFrom(backups: Backup[]): number | null {
+  const finished = backups.filter((backup) => backup.ok).map((backup) => backup.finished);
+  return finished.length > 0 ? Math.min(...finished) : null;
+}
+
+export function utc(seconds: number): string {
+  return new Date(seconds * 1000).toISOString().slice(0, 19).replace("T", " ");
+}
+
 type SaveResult = Backups & { passphraseCreated: boolean; passphrase: string | null };
 
 export function useBackups() {

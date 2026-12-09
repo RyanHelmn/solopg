@@ -1,6 +1,7 @@
 import { Body, Controller, Delete, Get, Header, HttpCode, Param, Post, Put } from "@nestjs/common";
 import { CreateBranchDto } from "./dto/create-branch.dto.js";
 import { CreateDatabaseDto } from "./dto/create-database.dto.js";
+import { StartRestoreDto } from "./dto/start-restore.dto.js";
 import { DatabasesService } from "./databases.service.js";
 
 @Controller("databases")
@@ -82,5 +83,17 @@ export class DatabasesController {
   @Header("Cache-Control", "no-store")
   rotate(@Param("name") name: string) {
     return this.databases.rotate(name);
+  }
+
+  @Post(":name/restore")
+  @HttpCode(204)
+  startRestore(@Param("name") name: string, @Body() body: StartRestoreDto) {
+    return this.databases.startRestore(name, body.time);
+  }
+
+  @Get(":name/restore")
+  @Header("Cache-Control", "no-store")
+  restore(@Param("name") name: string) {
+    return this.databases.restore(name);
   }
 }

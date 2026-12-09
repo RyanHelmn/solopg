@@ -81,8 +81,10 @@ describe("BackupsView", () => {
   it("shows the restore range from the oldest good backup, and the command", async () => {
     setup({ ...base, backups: [base.backups[0], { ...base.backups[0], label: "old-failed", finished: 1767000000, ok: false }, { ...base.backups[0], label: "old", finished: 1767142800 }] }, "restore");
     expect(await screen.findByText("2025-12-31 01:00:00 UTC")).toBeInTheDocument();
-    expect(screen.getByText('sudo solopg restore --time "YYYY-MM-DD HH:MM:SS"')).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Copy restore command" })).toBeInTheDocument();
+    expect(screen.getByText('sudo solopg restore --all --time "YYYY-MM-DD HH:MM:SS"')).toBeInTheDocument();
+    expect(screen.getByText('sudo solopg restore <database> --time "YYYY-MM-DD HH:MM:SS"')).toBeInTheDocument();
+    expect(screen.getByText("Restore to a point in time")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Copy whole-server restore command" })).toBeInTheDocument();
   });
 
   it("says there is nothing to restore from without a good backup", async () => {

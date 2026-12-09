@@ -144,6 +144,32 @@ describe("databases routes", () => {
     expect(res.body.message).toBe("extension pg_trgm is still in use in shop");
   });
 
+  it("POST /databases/:name/restore starts a restore of that one database in the background", async () => {
+    cli.run.mockResolvedValue("restore of shop started\n");
+    await request(app.getHttpServer()).post("/databases/shop/restore").send({ time: "2026-01-31 14:05:00" }).expect(204);
+    expect(cli.run).toHaveBeenCalledWith(["restore-db", "shop", "--time", "2026-01-31 14:05:00", "--start"]);
+  });
+
+  it("POST /databases/:name/restore refuses a bad time or name, so no option reaches the command", async () => {
+    const server = app.getHttpServer();
+    await request(server).post("/databases/shop/restore").send({ time: "--all" }).expect(400);
+    await request(server).post("/databases/shop/restore").send({ time: "2026-01-31 14:05:00 --job" }).expect(400);
+    await request(server).post("/databases/shop/restore").send({}).expect(400);
+    await request(server).post("/databases/--all/restore").send({ time: "2026-01-31 14:05" }).expect(400);
+    await request(server).post(`/databases/${"a".repeat(60)}/restore`).send({ time: "2026-01-31 14:05" }).expect(400);
+    await request(server).get("/databases/--all/restore").expect(400);
+    expect(cli.run).not.toHaveBeenCalled();
+  });
+
+  it("GET /databases/:name/restore returns the state and the log", async () => {
+    cli.run.mockResolvedValue("state=done\nloading it into shop_restored\nrestore finished\n");
+    const res = await request(app.getHttpServer()).get("/databases/shop/restore").expect(200).expect("Cache-Control", "no-store");
+    expect(res.body).toEqual({ state: "done", log: "loading it into shop_restored\nrestore finished\n" });
+    expect(cli.run).toHaveBeenCalledWith(["restore-db", "shop", "--status"]);
+    cli.run.mockResolvedValue("state=none\n");
+    expect((await request(app.getHttpServer()).get("/databases/shop/restore").expect(200)).body).toEqual({ state: "none", log: "" });
+  });
+
   it("POST /databases/:name/password rotates without asking and returns the new URLs uncached", async () => {
     cli.run.mockResolvedValue(urlOutput("shop"));
     const res = await request(app.getHttpServer()).post("/databases/shop/password").expect(201).expect("Cache-Control", "no-store");

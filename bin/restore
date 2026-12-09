@@ -2,7 +2,7 @@
 set -euo pipefail
 # shellcheck source=/dev/null
 . "$(dirname "$(readlink -f "$0")")/lib"
-usage() { echo "usage: solopg restore --time \"YYYY-MM-DD HH:MM:SS\" [--discard] [--yes]  (the time is UTC)"; exit 1; }
+usage() { echo "usage: solopg restore --all --time \"YYYY-MM-DD HH:MM:SS\" [--discard] [--yes]  (the time is UTC)"; exit 1; }
 need_root
 T=; DISCARD=0; YES=0; OLD=0
 while [ $# -gt 0 ]; do
@@ -22,7 +22,7 @@ cd "$PIGSTY_HOME"
 [ -x ./pgsql-pitr.yml ] || { echo "pgsql-pitr.yml not found in $PIGSTY_HOME: this Pigsty is too old to restore with Solopg. Nothing done"; exit 1; }
 pigsty_lock
 if systemctl is-active --quiet solopg-backup 2>/dev/null; then echo "a backup is running: nothing done, try again when it has finished"; exit 1; fi
-FROM=$(cd /tmp && sudo -u postgres pgbackrest --io-timeout=20 info --output=json 2>/dev/null | tr -d ' \n' | awk -v RS='"error":' 'NR > 1 && /^false/ && match($0, /"timestamp":\{"start":[0-9]+,"stop":[0-9]+/) { s = substr($0, RSTART, RLENGTH); sub(/.*:/, "", s); if (m == 0 || s + 0 < m) m = s + 0 } END { print m + 0 }') || FROM=0
+FROM=$(oldest_backup)
 [ "$FROM" != 0 ] || { echo "no successful backup was found (pgbackrest info): there is nothing to restore from. Nothing done"; exit 1; }
 utc() { date -u -d "@$1" '+%Y-%m-%d %H:%M:%S'; }
 [ "$AT" -gt "$FROM" ] || { echo "$T is before the oldest backup finished: the earliest time you can restore to is just after $(utc "$FROM") UTC. Nothing done"; exit 1; }

@@ -1,0 +1,127 @@
+#!/bin/bash
+set -euo pipefail
+# shellcheck source=/dev/null
+. "$(dirname "$(readlink -f "$0")")/lib"
+usage() {
+  echo "usage: solopg restore <database> --time \"YYYY-MM-DD HH:MM:SS\"  (UTC; copies that one database into a new database <database>_restored)"
+  echo "       solopg restore --all --time \"YYYY-MM-DD HH:MM:SS\"       (puts the whole server back)"
+  exit 1
+}
+DB=${1:-}; shift || usage
+T=; MODE=run
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --time) T=${2:-}; shift 2 || usage ;;
+    --start) MODE=start; shift ;;
+    --job) MODE=job; shift ;;
+    --status) MODE=status; shift ;;
+    *) usage ;;
+  esac
+done
+[[ "$DB" != -* ]] || usage
+valid_name "$DB"
+NEW=${DB}_restored
+[ ${#NEW} -le 63 ] || { echo "$DB is too long a name: the copy would be called $NEW, which is over 63 characters. Nothing done"; exit 1; }
+refuse_protected "$DB"
+need_root
+cd /tmp
+JOBS=/var/lib/solopg/restore-db
+LOG=$JOBS/$DB.log
+SIDE=/pg/solopg-restore
+if [ $MODE = status ]; then
+  if [ ! -f "$LOG" ]; then echo "state=none"; exit 0; fi
+  if ! flock -n "$JOBS/$DB.lock" true || { [ ! -s "$LOG" ] && [ -n "$(find "$LOG" -mmin -1)" ]; }; then echo "state=running"
+  elif [ "$(tail -n 1 "$LOG")" = "result=ok" ]; then echo "state=done"
+  else echo "state=failed"; fi
+  tail -n 200 "$LOG" | grep -v '^result=' || [ $? -eq 1 ]
+  exit 0
+fi
+install -d -m 700 /var/lib/solopg "$JOBS"
+if [ $MODE = job ]; then exec >"$LOG" 2>&1; fi
+OURS=0; MADE=0
+clean_side() {
+  (sudo -u postgres "$B"/pg_ctl -D $SIDE stop -m immediate) >/dev/null 2>&1 || true
+  rm -rf $SIDE
+}
+finish() {
+  local r=$?
+  trap '' INT TERM
+  [ $OURS = 0 ] || clean_side
+  if [ $r != 0 ] && [ $MADE = 1 ]; then
+    { P -c "drop database if exists \"$NEW\" with (force)" && P -c "drop role if exists \"$NEW\"" && registry_del "$NEW"; } >/dev/null 2>&1 || echo "the half-made $NEW could not be removed: run 'solopg drop $NEW --yes'"
+  fi
+  if [ $MODE = job ]; then if [ $r = 0 ]; then echo "result=ok"; else echo "result=failed"; fi; fi
+}
+trap finish EXIT
+trap 'echo "the restore was interrupted"; exit 1' INT TERM
+[[ "$T" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}\ [0-9]{2}:[0-9]{2}(:[0-9]{2})?$ ]] || usage
+[ ${#T} = 19 ] || T="$T:00"
+AT=$(date -u -d "$T" +%s 2>/dev/null) || { echo "$T is not a real date and time: nothing done"; exit 1; }
+registered "$DB"
+exec 7>"$JOBS/$DB.lock" 8>"$JOBS/lock"
+# ordering: --start holds both locks until it exits, so the job waits for them here
+if [ $MODE = job ]; then flock -w 60 7 && flock -w 60 8; else flock -n 7 && flock -n 8; fi || { echo "another database is being restored: nothing done, try again when it has finished"; exit 1; }
+FROM=$(oldest_backup)
+[ "$FROM" != 0 ] || { echo "no successful backup was found (pgbackrest info): there is nothing to restore from. Nothing done"; exit 1; }
+utc() { date -u -d "@$1" '+%Y-%m-%d %H:%M:%S'; }
+[ "$AT" -gt "$FROM" ] || { echo "$T is before the oldest backup finished: the earliest time you can restore to is just after $(utc "$FROM") UTC. Nothing done"; exit 1; }
+[ "$AT" -le "$(date +%s)" ] || { echo "$T UTC is in the future (it is now $(utc "$(date +%s)") UTC): nothing done"; exit 1; }
+HAVE=$(P -c "select 1 from pg_database where datname='$NEW' union all select 1 from pg_roles where rolname='$NEW' limit 1")
+[ -z "$HAVE" ] || { echo "$NEW already exists, from an earlier restore or made by hand: delete it first ('solopg drop $NEW'). Nothing done"; exit 1; }
+SIZE=$(P -c "select pg_database_size('$DB') / 1024")
+# shortcut: the room needed is guessed from the size of the database today, twice over (side copy and new database) plus 1 GB for the system databases and replayed changes; upgrade to the size in the backup if databases shrink a lot between backups
+NEED=$((SIZE * 2 + 1048576))
+FREE=$(df -Pk /pg/ | awk 'NR == 2 { print $4 }')
+[ "$FREE" -ge "$NEED" ] || { echo "not enough room to restore $DB: $((NEED / 1024)) MB needed, $((FREE / 1024)) MB free. Free some space first. Nothing done"; exit 1; }
+
+if [ $MODE = start ]; then
+  (umask 077; : > "$LOG")
+  systemd-run --quiet --collect --unit="solopg-restore-$DB" --setenv=HOME=/root --setenv=PATH="$PATH" /usr/local/bin/solopg restore "$DB" --time "$T" --job || { rm -f "$LOG"; echo "could not start the restore in the background: nothing done"; exit 1; }
+  echo "restore of $DB started"
+  exit 0
+fi
+
+OURS=1
+clean_side
+echo "restoring $DB as it was at $T UTC into a new database, $NEW. $DB itself and the rest of the server are not touched"
+# ordering: the replay stops with an error unless a commit later than the target time is in the archive, so make one and have 'check' archive it
+if ! (P -c "select txid_current()" && sudo -u postgres pgbackrest --stanza="$CLUSTER" check) >/dev/null 2>&1; then
+  echo "could not archive the latest changes: carrying on, but a time in the last few minutes may not be reachable"
+fi
+PORT=
+for p in $(seq 5499 5519); do [ -e "/var/run/postgresql/.s.PGSQL.$p" ] || { PORT=$p; break; }; done
+[ -n "$PORT" ] || { echo "no spare port from 5499 to 5519 for the temporary copy: nothing done"; exit 1; }
+install -d -o postgres -g postgres -m 700 $SIDE
+echo "copying the backup of $DB to a temporary folder"
+# ordering: --archive-mode=off and never promoting keep this copy from writing into the live server's backup archive
+sudo -u postgres pgbackrest --stanza="$CLUSTER" --pg1-path=$SIDE --type=time --target="$T+00" --target-action=pause --archive-mode=off --db-include="$DB" restore 7>&- 8>&- || { echo "the backups could not give back $DB: if it was made after the last backup before $T UTC, pick a later time. Nothing changed"; exit 1; }
+echo "replaying changes up to $T UTC"
+sudo -u postgres "$B"/pg_ctl -W -D $SIDE -o "-c port=$PORT -c listen_addresses='' -c shared_buffers=128MB -c archive_mode=off -c logging_collector=on -c log_destination=stderr -c log_directory=$SIDE -c log_filename=side.log" start >/dev/null 2>&1 7>&- 8>&- || { echo "the temporary copy did not start. Nothing changed"; exit 1; }
+S() { sudo -u postgres "$B"/psql -v ON_ERROR_STOP=1 -XAtq -p "$PORT" -d "$1" -c "set search_path = pg_catalog, pg_temp" -c "$2"; }
+MISS=0
+until [ "$(S postgres "select pg_get_wal_replay_pause_state()" 2>/dev/null)" = paused ]; do
+  if (sudo -u postgres "$B"/pg_ctl -D $SIDE status) >/dev/null 2>&1; then MISS=0; else MISS=$((MISS + 1)); fi
+  if [ $MISS = 3 ]; then
+    grep -E 'FATAL|ERROR' $SIDE/side.log 2>/dev/null | tail -n 5 || true
+    echo "the temporary copy stopped before it reached $T UTC: nothing changed. If the time is in the last few minutes, wait a minute and try again"
+    exit 1
+  fi
+  sleep 2
+done
+EXTS=$(S "$DB" "select extname from pg_extension where extname <> 'plpgsql'" 2>/dev/null) || { echo "$DB did not exist at $T UTC: nothing changed"; exit 1; }
+SKIP="'pg_catalog','information_schema','monitor'"
+ROWS="select coalesce(sum((xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %I.%I', schemaname, tablename), false, true, '')))[1]::text::bigint),0) from pg_tables where schemaname not in ($SKIP)"
+
+MADE=1
+make_role "$NEW" "$DB"
+P -c "create database \"$NEW\""
+lock_db "$NEW"
+for e in $EXTS; do valid_ext "$e"; P -d "$NEW" -c "create extension if not exists \"$e\"" 2>/dev/null || { echo "extension $e, which $DB used at $T UTC, could not be created: install it on this server and try again"; exit 1; }; done
+P -c "alter database \"$NEW\" owner to \"$NEW\""
+echo "loading it into $NEW"
+copy_db "$DB" "$NEW" -p "$PORT" || { echo "the copy into $NEW failed, so $NEW was removed again"; exit 1; }
+SR=$(S "$DB" "$ROWS"); NR=$(safe_query "$NEW" "$ROWS")
+echo "rows: $DB at $T UTC=$SR $NEW=$NR"
+[ "$SR" = "$NR" ] || { echo "the row counts differ, so $NEW was removed again"; exit 1; }
+echo "restore finished: $NEW holds $DB as it was at $T UTC, with its own user and password. Delete it when you are done ('solopg drop $NEW')"
+if [ $MODE = job ]; then echo "'solopg url $NEW' shows the connection strings"; else urls "$NEW" "$PW"; fi

@@ -17,6 +17,7 @@ Cmnd_Alias SOLOPG_API = \
     /usr/local/bin/solopg backup s3, \
     /usr/local/bin/solopg backup now, \
     /usr/local/bin/solopg backup log, \
+    /usr/local/bin/solopg restore-db *, \
     /usr/local/bin/solopg import *, \
     /usr/local/bin/solopg import-status "", \
     /usr/local/bin/solopg import-status *, \

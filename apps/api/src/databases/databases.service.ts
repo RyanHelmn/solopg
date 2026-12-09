@@ -30,6 +30,8 @@ interface Extension {
   locked: boolean;
 }
 
+type RestoreState = "none" | "running" | "done" | "failed";
+
 @Injectable()
 export class DatabasesService {
   constructor(private readonly cli: SolopgCliService) {}
@@ -110,5 +112,17 @@ export class DatabasesService {
   async rotate(name: string): Promise<ConnectionUrls> {
     assertNames(name);
     return parseConnectionUrls(await this.cli.run(["rotate", name, "--yes"]));
+  }
+
+  async startRestore(name: string, time: string): Promise<void> {
+    assertNames(name, `${name}_restored`);
+    await this.cli.run(["restore-db", name, "--time", time, "--start"]);
+  }
+
+  async restore(name: string): Promise<{ state: RestoreState; log: string }> {
+    assertNames(name);
+    const output = await this.cli.run(["restore-db", name, "--status"]);
+    const end = output.indexOf("\n");
+    return { state: output.slice(0, end).replace("state=", "") as RestoreState, log: output.slice(end + 1) };
   }
 }

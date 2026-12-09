@@ -41,11 +41,7 @@ P -c "alter database \"$NEW\" owner to \"$NEW\""
 
 echo "copying $SRC into $NEW..."
 # ordering: extensions must exist before the restore; COMMENT ON EXTENSION errors are expected (app user does not own extensions)
-OUT=$(mktemp); DUMP=0
-sudo -u postgres "$B"/pg_dump -Fc -N monitor "$SRC" | sudo -u postgres "$B"/pg_restore --no-owner --no-privileges --role="$NEW" -d "$NEW" 2>&1 | grep -v -E 'COMMENT ON EXTENSION|must be owner of extension|^$|errors ignored on restore|server "fs" already exists|CREATE SERVER fs|permission denied for table spatial_ref_sys|COPY public.spatial_ref_sys' > "$OUT" || DUMP=${PIPESTATUS[0]}
-[ "$DUMP" = 0 ] || { rm -f "$OUT"; echo "pg_dump of $SRC failed (exit $DUMP): $NEW is incomplete, fix the cause and re-run with --refresh"; exit 1; }
-[ ! -s "$OUT" ] || { cat "$OUT"; rm -f "$OUT"; echo "pg_restore reported the errors above: $NEW is incomplete, fix the cause and re-run with --refresh"; exit 1; }
-rm -f "$OUT"
+copy_db "$SRC" "$NEW" || { echo "$NEW is incomplete, fix the cause and re-run with --refresh"; exit 1; }
 
 SR=$(safe_query "$SRC" "$ROWS"); NR=$(safe_query "$NEW" "$ROWS")
 echo "rows: $SRC=$SR $NEW=$NR"

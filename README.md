@@ -15,6 +15,7 @@ It doesn't run PostgreSQL itself. [Pigsty](https://pigsty.io) does that. Solopg 
 - Connection strings come pooled and direct, as `.env` lines, full URLs or separate fields. Passwords are stored encrypted on the server.
 - Every database is private until you expose it, one at a time, over TLS.
 - The dashboard does all of this in a browser. It sits behind a sign-in. You reach it by the server's IP address, by a hostname over HTTPS, or through an SSH tunnel.
+- Each database has an explorer in the dashboard: browse tables with sorting and filters, and run SQL in an editor. Both connect as the database's own user, never as a superuser, and every query stops after 30 seconds.
 - Databases that were there before Solopg can be adopted, then branched like the rest.
 
 ## Requirements
@@ -108,7 +109,7 @@ You can change the dashboard's port in Settings. The two services restart on the
 
 ## How it is built
 
-There are three parts. `bin/` is the command line, written in Bash, and it's the only part that touches PostgreSQL or Pigsty. `apps/api` is a small NestJS service that runs that command line as an unprivileged user through a narrow sudo rule. `apps/web` is the Next.js dashboard, which only ever talks to the API.
+There are three parts. `bin/` is the command line, written in Bash, and it's the only part that changes PostgreSQL or Pigsty. `apps/api` is a small NestJS service that runs that command line as an unprivileged user through a narrow sudo rule. For the explorer it also connects to a database through the pooler, as that database's own user. `apps/web` is the Next.js dashboard, which only ever talks to the API.
 
 ## Development
 

@@ -11,6 +11,8 @@ import { buildRowsSql, parseFilters } from "./rows-sql.js";
 const CREDENTIAL_TTL_MS = 5 * 60 * 1000;
 const AUTH_FAILURES = new Set(["28P01", "28000"]);
 const QUERY_ROW_CAP = 1000;
+const UNDO_BUDGET_CHARS = 1_000_000;
+const BATCH_DEADLINE_MS = 60_000;
 
 const SCHEMA_SQL = `
 select n.nspname, c.relname,
@@ -186,6 +188,7 @@ export class ExplorerService {
     if (total < 1 || total > 500) throw new BadRequestException("A save needs between 1 and 500 changes");
     try {
       return await this.withSession(name, false, async (session) => {
+        await session.query("set local lock_timeout = 5000");
         const [known] = await session.query(COLUMNS_SQL, [schema, table]);
         if (!known.rows.length) {
           throw new BadRequestException(`Table ${schema}.${table} does not exist in database ${name}`);
@@ -237,6 +240,20 @@ export class ExplorerService {
           const shown = primaryKey.map((column) => `${column}=${key[column]}`).join(", ");
           return new BadRequestException(`A row you changed no longer exists (key ${shown}). Nothing was saved.`);
         };
+        const started = Date.now();
+        let kept = 0;
+        const guard = (old?: (string | null)[]) => {
+          if (Date.now() - started > BATCH_DEADLINE_MS) {
+            throw new BadRequestException("This save took too long and was rolled back.");
+          }
+          for (const value of old ?? []) kept += value?.length ?? 0;
+          if (kept > UNDO_BUDGET_CHARS) {
+            throw new BadRequestException(
+              "These rows are too large to change in one save. Save fewer rows at a time, or use the SQL editor.",
+            );
+          }
+        };
+        const record = (entries: [string, string | null][]) => Object.assign(Object.create(null), Object.fromEntries(entries));
         const undo = {
           schema,
           table,
@@ -245,34 +262,40 @@ export class ExplorerService {
           deletes: [] as ChangeDelete[],
         };
         for (const { key } of deletes) {
+          guard();
           const built = buildDeleteSql(schema, table, primaryKey, key, columnNames);
-          const [written] = await session.query(built.text, built.values);
+          const [written] = await session.query(built.text, built.values, 2);
           if (written.rowCount !== 1) throw gone(key);
-          const row: Record<string, string | null> = {};
-          columnNames.forEach((column, index) => {
-            if (!generated.has(column)) row[column] = written.rows[0]![index]!;
-          });
-          undo.inserts.push(row);
+          guard(written.rows[0]);
+          undo.inserts.push(
+            record(columnNames.flatMap((column, index) => (generated.has(column) ? [] : [[column, written.rows[0]![index]!]]))),
+          );
         }
         for (const { key, set } of updates) {
+          guard();
           const columnsSet = Object.keys(set);
           const old = buildSelectSql(schema, table, primaryKey, key, columnsSet);
-          const [found] = await session.query(old.text, old.values);
+          const [found] = await session.query(old.text, old.values, 2);
           if (found.rows.length !== 1) throw gone(key);
+          guard(found.rows[0]);
           const built = buildUpdateSql(schema, table, primaryKey, key, set);
           const [written] = await session.query(built.text, built.values);
           if (written.rowCount !== 1) throw gone(key);
-          const after: Record<string, string> = {};
-          for (const column of primaryKey) after[column] = set[column] ?? key[column]!;
           undo.updates.push({
-            key: after,
-            set: Object.fromEntries(columnsSet.map((column, index) => [column, found.rows[0]![index]!])),
+            key: record(primaryKey.map((column) => [column, Object.hasOwn(set, column) ? set[column]! : key[column]!])),
+            set: record(columnsSet.map((column, index) => [column, found.rows[0]![index]!])),
           });
         }
         for (const row of inserts) {
+          guard();
           const built = buildInsertSql(schema, table, row, primaryKey, alwaysIdentity);
           const [written] = await session.query(built.text, built.values);
-          undo.deletes.push({ key: Object.fromEntries(primaryKey.map((column, index) => [column, written.rows[0]![index]!])) });
+          if (written.rows.length !== 1) {
+            throw new BadRequestException(
+              `A new row was not inserted (a trigger or rule on ${schema}.${table} skipped it). Nothing was saved.`,
+            );
+          }
+          undo.deletes.push({ key: record(primaryKey.map((column, index) => [column, written.rows[0]![index]!])) as Record<string, string> });
         }
         undo.updates.reverse();
         undo.inserts.reverse();

@@ -1,7 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it } from "@jest/globals";
+import { afterEach, beforeEach, describe, expect, it, jest } from "@jest/globals";
 import { BadRequestException, type INestApplication } from "@nestjs/common";
 import request from "supertest";
 import { createTestApp, WEB_ORIGIN } from "../testing/create-test-app.js";
+import { ExplorerService } from "./explorer.service.js";
 import type { PgResult } from "./result-collector.js";
 
 type TestApp = Awaited<ReturnType<typeof createTestApp>>;
@@ -322,11 +323,12 @@ describe("explorer routes", () => {
     function queueCatalog(kind = "r", keys: string[] = ["id"], cols: Col[] = plain) {
       for (const r of setup()) t.pgSession.query.mockResolvedValueOnce([r]);
       t.pgSession.query
+        .mockResolvedValueOnce([result({})])
         .mockResolvedValueOnce([result({ rows: cols.map(([name, generated = "", identity = ""]) => [name, kind, generated, identity]) })])
         .mockResolvedValueOnce([result({ rows: keys.map((k) => [k]) })]);
     }
 
-    const written = () => t.pgSession.query.mock.calls.slice(5, -1);
+    const written = () => t.pgSession.query.mock.calls.slice(6, -1).map(([text, values]) => [text, values]);
     const post = (body: object) => request(app.getHttpServer()).post(route).send({ schema: "public", table: "users", ...body });
     const ok = (rowCount: number, rows: (string | null)[][] = []) => [result({ rowCount, rows })];
 
@@ -356,13 +358,14 @@ describe("explorer routes", () => {
           deletes: [{ key: { id: "12" } }, { key: { id: "11" } }],
         },
       });
-      expect(sqlOf(t).slice(0, 4)).toEqual([
+      expect(sqlOf(t).slice(0, 5)).toEqual([
         "set statement_timeout = 30000",
         "set client_connection_check_interval = 1000",
         "begin",
+        "set local lock_timeout = 5000",
         expect.stringContaining("pg_catalog.pg_class"),
       ]);
-      expect(t.pgSession.query.mock.calls[3]).toEqual([expect.any(String), ["public", "users"]]);
+      expect(t.pgSession.query.mock.calls[4]).toEqual([expect.any(String), ["public", "users"]]);
       expect(written()).toEqual([
         ['delete from "public"."users" where "id" = $1 returning "id", "name", "bio"', ["9"]],
         ['select "name" from "public"."users" where "id" = $1 for update', ["7"]],
@@ -484,6 +487,68 @@ describe("explorer routes", () => {
         .send({ schema: "public", table: "users", deletes: [{ key: { id: "1" } }] })
         .expect(400);
       expect(sqlOf(t).at(-1)).toBe("rollback");
+    });
+
+    it("rolls back when the old values collected for undo exceed the budget", async () => {
+      queueCatalog();
+      t.pgSession.query.mockResolvedValueOnce(ok(1, [["9", "x".repeat(600000), "y".repeat(400001)]]));
+      const res = await post({ deletes: [{ key: { id: "9" } }] }).expect(400);
+      expect(res.body.message).toBe("These rows are too large to change in one save. Save fewer rows at a time, or use the SQL editor.");
+      expect(sqlOf(t).at(-1)).toBe("rollback");
+      expect(sqlOf(t)).not.toContain("commit");
+    });
+
+    it("counts pre-update selects against the budget and caps their rows at 2", async () => {
+      queueCatalog();
+      t.pgSession.query.mockResolvedValueOnce(ok(1, [["z".repeat(1000001)]]));
+      await post({ updates: [{ key: { id: "1" }, set: { bio: "x" } }] }).expect(400);
+      expect(t.pgSession.query.mock.calls[6]![2]).toBe(2);
+      expect(sqlOf(t)).not.toContain("commit");
+    });
+
+    it("rolls back a batch that runs past the deadline", async () => {
+      queueCatalog();
+      t.pgSession.query.mockResolvedValueOnce(ok(1, [["9", "a", null]]));
+      const real = Date.now();
+      const spy = jest.spyOn(Date, "now").mockImplementation(() => (sqlOf(t).some((text) => text.startsWith("delete")) ? real + 61000 : real));
+      try {
+        const res = await post({ deletes: [{ key: { id: "9" } }, { key: { id: "10" } }] }).expect(400);
+        expect(res.body.message).toBe("This save took too long and was rolled back.");
+      } finally {
+        spy.mockRestore();
+      }
+      expect(sqlOf(t).at(-1)).toBe("rollback");
+    });
+
+    it("rolls back when an insert returns no row", async () => {
+      queueCatalog();
+      t.pgSession.query.mockResolvedValueOnce(ok(0));
+      const res = await post({ inserts: [{ name: "x" }] }).expect(400);
+      expect(res.body.message).toBe("A new row was not inserted (a trigger or rule on public.users skipped it). Nothing was saved.");
+      expect(sqlOf(t).at(-1)).toBe("rollback");
+    });
+
+    it("keeps prototype-named columns in the undo body when the service gets them", async () => {
+      queueCatalog("r", ["toString"], [["toString"], ["__proto__"], ["constructor"]]);
+      t.pgSession.query
+        .mockResolvedValueOnce(ok(1, [["old", "oldc"]]))
+        .mockResolvedValueOnce(ok(1))
+        .mockResolvedValueOnce(ok(1, [["k"]]));
+      const body = JSON.parse(
+        '{"schema":"public","table":"users","updates":[{"key":{"toString":"1"},"set":{"__proto__":"new","constructor":"c"}}],"inserts":[{"__proto__":"p"}]}',
+      );
+      const out = await app.get(ExplorerService).changes("shop", body);
+      expect(JSON.stringify(out.undo)).toBe(
+        '{"schema":"public","table":"users","updates":[{"key":{"toString":"1"},"set":{"__proto__":"old","constructor":"oldc"}}],"inserts":[],"deletes":[{"key":{"toString":"k"}}]}',
+      );
+      expect(written()[2]).toEqual(['insert into "public"."users" ("__proto__") values ($1) returning "toString"', ["p"]]);
+    });
+
+    it("answers a request whose prototype-named keys the global pipe strips with a clean 400 or a default-values insert", async () => {
+      queueCatalog("r", ["id"], [["id"], ["toString"]]);
+      const body = '{"schema":"public","table":"users","updates":[{"key":{"id":"1"},"set":{"toString":"n"}}]}';
+      const res = await request(app.getHttpServer()).post(route).type("json").send(body).expect(400);
+      expect(res.body.message).toBe("An update needs at least one column to set");
     });
 
     it("turns a PostgreSQL error into a 400 with its detail, rolling back", async () => {

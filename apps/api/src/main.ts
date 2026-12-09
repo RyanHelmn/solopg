@@ -13,7 +13,7 @@ async function bootstrap() {
   app.enableShutdownHooks();
   app.enableCors({ origin: app.get<Env>(ENV).webOrigin, credentials: true });
   mountAuth(app, app.get(AuthService).auth);
-  app.useBodyParser("json");
+  app.useBodyParser("json", { limit: "2mb" });
   await app.listen(port, "127.0.0.1");
 }
 

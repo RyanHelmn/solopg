@@ -76,6 +76,16 @@ describe("connectPg", () => {
     expect(only).toMatchObject({ command: "SELECT", rowCount: 4, rows: [["1"], ["2"]], truncated: true });
   });
 
+  it("keeps only the optional row cap of a plain query but reports the real count", async () => {
+    const pending = session.query("delete from t returning n", undefined, 2);
+    const query = client.queries[0]!;
+    const result = { command: "DELETE", rowCount: 3, fields: [field] };
+    for (const n of ["1", "2", "3"]) query.emit("row", [n], result);
+    query.emit("end", result);
+    const [only] = await pending;
+    expect(only).toMatchObject({ rowCount: 3, rows: [["1"], ["2"]], truncated: true });
+  });
+
   it("returns one result per statement in a multi-statement script", async () => {
     const pending = session.script("select 1; select 2", 10);
     const query = client.queries[0]!;

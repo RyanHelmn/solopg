@@ -7,7 +7,7 @@ const TYPES = { full: "Full", diff: "Differential", incr: "Incremental" };
 function destination({ method, s3 }: Backups) {
   if (method === "local") return "This server's disk";
   if (method === "s3") return `${s3.bucket}/${s3.path} at ${s3.endpoint}`;
-  return "A repository that was set up outside Solopg. The form below is turned off.";
+  return "A repository that was set up outside Solopg. The Storage tab is turned off.";
 }
 
 function formatSize(bytes: number) {

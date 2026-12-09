@@ -1,11 +1,10 @@
-import { PageHeader } from "@/components/page-header";
 import { BackupsView } from "./_components/backups-view";
 
 export default function BackupsPage() {
   return (
     <>
-      <PageHeader title="Backups" description="Where your databases are backed up, and whether the backups are working." />
-      <BackupsView />
+      <p className="mb-6 text-sm text-muted-foreground">Where your databases are backed up, and whether the backups are working.</p>
+      <BackupsView section="overview" />
     </>
   );
 }

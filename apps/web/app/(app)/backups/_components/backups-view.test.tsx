@@ -15,17 +15,17 @@ const base: Backups = {
   backups: [{ label: "20260101-010000F", type: "full", started: 1767229200, finished: 1767229300, size: 1536, repoSize: 2 * 1024 * 1024, ok: true }],
 };
 
-function setup(data: Backups, extra: Record<string, unknown> = {}) {
+function setup(data: Backups, section: "overview" | "storage" | "restore" = "overview") {
   const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
     const url = String(input);
     if (url === "/api/backups/log") return new Response(JSON.stringify({ log: "backup started" }));
     if (url === "/api/backups/now" && init?.method === "POST") return new Response(null, { status: 204 });
-    return new Response(JSON.stringify({ ...data, ...extra }));
+    return new Response(JSON.stringify(data));
   });
   vi.stubGlobal("fetch", fetchMock);
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <BackupsView />
+      <BackupsView section={section} />
     </QueryClientProvider>,
   );
   return fetchMock;
@@ -79,14 +79,14 @@ describe("BackupsView", () => {
   });
 
   it("shows the restore range from the oldest good backup, and the command", async () => {
-    setup({ ...base, backups: [base.backups[0], { ...base.backups[0], label: "old-failed", finished: 1767000000, ok: false }, { ...base.backups[0], label: "old", finished: 1767142800 }] });
+    setup({ ...base, backups: [base.backups[0], { ...base.backups[0], label: "old-failed", finished: 1767000000, ok: false }, { ...base.backups[0], label: "old", finished: 1767142800 }] }, "restore");
     expect(await screen.findByText("2025-12-31 01:00:00 UTC")).toBeInTheDocument();
     expect(screen.getByText('sudo solopg restore --time "YYYY-MM-DD HH:MM:SS"')).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Copy restore command" })).toBeInTheDocument();
   });
 
   it("says there is nothing to restore from without a good backup", async () => {
-    setup({ ...base, backups: [{ ...base.backups[0], ok: false }] });
+    setup({ ...base, backups: [{ ...base.backups[0], ok: false }] }, "restore");
     expect(await screen.findByText(/nothing to restore from yet/)).toBeInTheDocument();
   });
 
@@ -97,9 +97,8 @@ describe("BackupsView", () => {
   });
 
   it("turns the form off for a repository set up elsewhere", async () => {
-    setup({ ...base, method: "other" });
-    expect(await screen.findByText(/set up outside Solopg/)).toBeInTheDocument();
-    expect(screen.getByLabelText("Endpoint")).toBeDisabled();
+    setup({ ...base, method: "other" }, "storage");
+    expect(await screen.findByLabelText("Endpoint")).toBeDisabled();
   });
 
   it("starts a backup and shows it running", async () => {
@@ -130,7 +129,7 @@ describe("BackupsView", () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ message: "pgBackRest is not installed." }), { status: 500 })));
     render(
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-        <BackupsView />
+        <BackupsView section="overview" />
       </QueryClientProvider>,
     );
     expect(await screen.findByText("pgBackRest is not installed.")).toBeInTheDocument();

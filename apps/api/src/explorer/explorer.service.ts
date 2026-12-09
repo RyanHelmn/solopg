@@ -1,0 +1,227 @@
+import { BadRequestException, HttpException, Inject, Injectable } from "@nestjs/common";
+import { SolopgCliService } from "../cli/solopg-cli.service.js";
+import { parseConnectionUrls } from "../databases/connection-urls.js";
+import type { RowsDto } from "./dto/rows.dto.js";
+import { PG_CONNECT, type PgConnect, type PgCredentials, type PgSession } from "./pg-connection.js";
+import type { PgField, PgResult } from "./result-collector.js";
+import { buildRowsSql, parseFilters } from "./rows-sql.js";
+
+const CREDENTIAL_TTL_MS = 5 * 60 * 1000;
+const AUTH_FAILURES = new Set(["28P01", "28000"]);
+const QUERY_ROW_CAP = 1000;
+const SETUP_HINT = "Run 'solopg setup-pooler' on the server if pooled connections have never worked.";
+
+const SCHEMA_SQL = `
+select n.nspname, c.relname,
+  case c.relkind when 'r' then 'table' when 'v' then 'view' when 'm' then 'materialized view'
+    when 'p' then 'partitioned table' else 'foreign table' end,
+  case when c.relkind in ('r', 'm', 'p') and c.reltuples >= 0 then c.reltuples::bigint::text end,
+  a.attname, pg_catalog.format_type(a.atttypid, a.atttypmod), (not a.attnotnull)::text,
+  pg_catalog.pg_get_expr(d.adbin, d.adrelid),
+  coalesce(a.attnum = any (pk.conkey), false)::text
+from pg_catalog.pg_class c
+join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+left join pg_catalog.pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
+left join pg_catalog.pg_attrdef d on d.adrelid = c.oid and d.adnum = a.attnum
+left join pg_catalog.pg_constraint pk on pk.conrelid = c.oid and pk.contype = 'p'
+where c.relkind in ('r', 'v', 'm', 'p', 'f')
+  and n.nspname not in ('pg_catalog', 'information_schema') and n.nspname not like 'pg\\_toast%'
+order by n.nspname, c.relname, a.attnum`;
+
+const COLUMNS_SQL = `
+select a.attname
+from pg_catalog.pg_class c
+join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+join pg_catalog.pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
+where n.nspname = $1 and c.relname = $2 and c.relkind in ('r', 'v', 'm', 'p', 'f')`;
+
+const TYPES_SQL = `
+select oid::text, pg_catalog.format_type(oid, null)
+from pg_catalog.pg_type
+where oid = any ($1::pg_catalog.oid[])`;
+
+interface DatabaseError {
+  message: string;
+  code?: string;
+  detail?: string;
+  hint?: string;
+  position?: string;
+}
+
+function isDatabaseError(error: unknown): error is DatabaseError {
+  return typeof error === "object" && error !== null && "severity" in error;
+}
+
+@Injectable()
+export class ExplorerService {
+  private readonly credentialCache = new Map<string, { credentials: PgCredentials; expires: number }>();
+
+  constructor(
+    private readonly cli: SolopgCliService,
+    @Inject(PG_CONNECT) private readonly connect: PgConnect,
+  ) {}
+
+  schema(name: string) {
+    return this.withSession(name, true, async (session) => {
+      const [result] = await session.query(SCHEMA_SQL);
+      const tables: Record<string, unknown>[] = [];
+      let current: { schema: string; name: string; columns: unknown[] } | undefined;
+      for (const [schema, table, kind, estimated, column, type, nullable, def, primaryKey] of result.rows) {
+        if (current?.schema !== schema || current.name !== table) {
+          current = { schema: schema!, name: table!, columns: [] };
+          tables.push({
+            schema,
+            name: table,
+            kind,
+            estimatedRows: estimated === null ? null : Number(estimated),
+            columns: current.columns,
+          });
+        }
+        if (column !== null) {
+          current.columns.push({
+            name: column,
+            type,
+            nullable: nullable === "true",
+            default: def,
+            primaryKey: primaryKey === "true",
+          });
+        }
+      }
+      return { tables };
+    });
+  }
+
+  rows(name: string, dto: RowsDto) {
+    const limit = dto.limit === undefined ? 100 : Number(dto.limit);
+    const offset = dto.offset === undefined ? 0 : Number(dto.offset);
+    if (limit < 1 || limit > 500) throw new BadRequestException("limit must be a whole number from 1 to 500");
+    const filters = parseFilters(dto.filters);
+    return this.withSession(name, true, async (session) => {
+      const [known] = await session.query(COLUMNS_SQL, [dto.schema, dto.table]);
+      if (!known.rows.length) {
+        throw new BadRequestException(`Table ${dto.schema}.${dto.table} does not exist in database ${name}`);
+      }
+      const columns = new Set(known.rows.map(([column]) => column));
+      for (const column of [dto.sort, ...filters.map((filter) => filter.column)]) {
+        if (column !== undefined && !columns.has(column)) {
+          throw new BadRequestException(`Column ${column} does not exist in table ${dto.schema}.${dto.table}`);
+        }
+      }
+      const { text, values } = buildRowsSql({
+        schema: dto.schema,
+        table: dto.table,
+        sort: dto.sort,
+        dir: dto.dir ?? "asc",
+        filters,
+        limit,
+        offset,
+      });
+      let result: PgResult;
+      try {
+        [result] = await session.query(text, values);
+      } catch (error) {
+        if (isDatabaseError(error)) throw new BadRequestException(error.message);
+        throw error;
+      }
+      const [described] = await this.describe(session, [result]);
+      return {
+        columns: described.columns,
+        rows: result.rows.slice(0, limit),
+        hasMore: result.rows.length > limit,
+      };
+    });
+  }
+
+  async query(name: string, sql: string) {
+    const started = performance.now();
+    try {
+      const results = await this.withSession(name, false, async (session) =>
+        this.describe(session, await session.script(sql, QUERY_ROW_CAP)),
+      );
+      return {
+        results: results.map(({ command, rowCount, columns, rows, truncated }) => ({
+          command,
+          rowCount,
+          columns,
+          rows,
+          truncated,
+        })),
+        durationMs: Math.round(performance.now() - started),
+      };
+    } catch (error) {
+      if (!isDatabaseError(error)) throw error;
+      const { message, detail, hint, position } = error;
+      return {
+        error: {
+          message,
+          ...(detail ? { detail } : {}),
+          ...(hint ? { hint } : {}),
+          ...(position ? { position: Number(position) } : {}),
+        },
+        durationMs: Math.round(performance.now() - started),
+      };
+    }
+  }
+
+  private async describe(session: PgSession, results: PgResult[]) {
+    const ids = [...new Set(results.flatMap((result) => result.fields.map((field) => field.dataTypeID)))];
+    const names = new Map<string, string>();
+    if (ids.length) {
+      const [lookup] = await session.query(TYPES_SQL, [`{${ids.join(",")}}`]);
+      for (const [oid, type] of lookup.rows) names.set(oid!, type!);
+    }
+    const columns = (fields: PgField[]) =>
+      fields.map(({ name, dataTypeID }) => ({ name, type: names.get(String(dataTypeID)) ?? String(dataTypeID) }));
+    return results.map((result) => ({ ...result, columns: columns(result.fields) }));
+  }
+
+  private async withSession<T>(
+    name: string,
+    readOnly: boolean,
+    work: (session: PgSession) => Promise<T>,
+  ): Promise<T> {
+    const session = await this.open(name);
+    try {
+      await session.query(readOnly ? "begin read only" : "begin");
+      await session.query("set local statement_timeout = 30000");
+      const result = await work(session);
+      await session.query("commit");
+      return result;
+    } catch (error) {
+      await session.query("rollback").catch(() => undefined);
+      if (error instanceof HttpException || isDatabaseError(error)) throw error;
+      throw new BadRequestException(`The connection to database ${name} failed: ${(error as Error).message}`);
+    } finally {
+      await session.end();
+    }
+  }
+
+  private async open(name: string, fresh = false): Promise<PgSession> {
+    const credentials = await this.credentials(name, fresh);
+    try {
+      return await this.connect(credentials);
+    } catch (error) {
+      const { message, code } = error as { message: string; code?: string };
+      if (!fresh && code && AUTH_FAILURES.has(code)) {
+        this.credentialCache.delete(name);
+        return this.open(name, true);
+      }
+      throw new BadRequestException(`Could not connect to database ${name}: ${message}. ${SETUP_HINT}`);
+    }
+  }
+
+  private async credentials(name: string, fresh: boolean): Promise<PgCredentials> {
+    const cached = this.credentialCache.get(name);
+    if (!fresh && cached && cached.expires > Date.now()) return cached.credentials;
+    const { databaseUrl } = parseConnectionUrls(await this.cli.run(["url", name]));
+    const url = new URL(databaseUrl);
+    const credentials = {
+      user: decodeURIComponent(url.username),
+      password: decodeURIComponent(url.password),
+      port: Number(url.port || 5432),
+      database: decodeURIComponent(url.pathname.slice(1)),
+    };
+    this.credentialCache.set(name, { credentials, expires: Date.now() + CREDENTIAL_TTL_MS });
+    return credentials;
+  }
+}

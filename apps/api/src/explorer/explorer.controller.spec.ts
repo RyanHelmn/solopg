@@ -311,4 +311,182 @@ describe("explorer routes", () => {
       await request(app.getHttpServer()).post(route).send(body).expect(400);
     });
   });
+
+  describe("POST changes", () => {
+    const route = "/databases/shop/explorer/changes";
+    const setup = () => [result({}), result({}), result({})];
+
+    function queueCatalog(kind = "r", keys: string[] = ["id"]) {
+      for (const r of setup()) t.pgSession.query.mockResolvedValueOnce([r]);
+      t.pgSession.query
+        .mockResolvedValueOnce([result({ rows: [["id", kind], ["name", kind], ["bio", kind]] })])
+        .mockResolvedValueOnce([result({ rows: keys.map((k) => [k]) })]);
+    }
+
+    const written = () => t.pgSession.query.mock.calls.slice(5, -1);
+
+    it("applies deletes, then updates, then inserts in one transaction", async () => {
+      queueCatalog();
+      t.pgSession.query
+        .mockResolvedValueOnce([result({ command: "DELETE", rowCount: 1 })])
+        .mockResolvedValueOnce([result({ command: "UPDATE", rowCount: 1 })])
+        .mockResolvedValueOnce([result({ command: "INSERT", rowCount: 1 })])
+        .mockResolvedValueOnce([result({ command: "INSERT", rowCount: 1 })]);
+      const res = await request(app.getHttpServer())
+        .post(route)
+        .send({
+          schema: "public",
+          table: "users",
+          inserts: [{ name: "Ann", bio: null }, {}],
+          updates: [{ key: { id: "7" }, set: { name: "Bo" } }],
+          deletes: [{ key: { id: "9" } }],
+        })
+        .expect(200);
+      expect(res.headers["cache-control"]).toBe("no-store");
+      expect(res.body).toEqual({ updated: 1, inserted: 2, deleted: 1 });
+      expect(sqlOf(t).slice(0, 4)).toEqual([
+        "set statement_timeout = 30000",
+        "set client_connection_check_interval = 1000",
+        "begin",
+        expect.stringContaining("pg_catalog.pg_class"),
+      ]);
+      expect(t.pgSession.query.mock.calls[3]).toEqual([expect.any(String), ["public", "users"]]);
+      expect(written()).toEqual([
+        ['delete from "public"."users" where "id" = $1', ["9"]],
+        ['update "public"."users" set "name" = $1 where "id" = $2', ["Bo", "7"]],
+        ['insert into "public"."users" ("name", "bio") values ($1, $2)', ["Ann", null]],
+        ['insert into "public"."users" default values', []],
+      ]);
+      expect(sqlOf(t).at(-1)).toBe("commit");
+    });
+
+    it("rolls everything back when an update matches no row", async () => {
+      queueCatalog();
+      t.pgSession.query
+        .mockResolvedValueOnce([result({ command: "UPDATE", rowCount: 1 })])
+        .mockResolvedValueOnce([result({ command: "UPDATE", rowCount: 0 })]);
+      const res = await request(app.getHttpServer())
+        .post(route)
+        .send({
+          schema: "public",
+          table: "users",
+          updates: [
+            { key: { id: "1" }, set: { name: "a" } },
+            { key: { id: "2" }, set: { name: "b" } },
+          ],
+        })
+        .expect(400);
+      expect(res.body.message).toBe("A row you changed no longer exists (key id=2). Nothing was saved.");
+      expect(sqlOf(t).at(-1)).toBe("rollback");
+      expect(sqlOf(t)).not.toContain("commit");
+    });
+
+    it("rolls back when a delete matches no row", async () => {
+      queueCatalog();
+      t.pgSession.query.mockResolvedValueOnce([result({ command: "DELETE", rowCount: 0 })]);
+      await request(app.getHttpServer())
+        .post(route)
+        .send({ schema: "public", table: "users", deletes: [{ key: { id: "1" } }] })
+        .expect(400);
+      expect(sqlOf(t).at(-1)).toBe("rollback");
+    });
+
+    it("turns a PostgreSQL error into a 400 with its detail, rolling back", async () => {
+      queueCatalog();
+      t.pgSession.query.mockRejectedValueOnce(
+        Object.assign(new Error("duplicate key value violates unique constraint"), {
+          severity: "ERROR",
+          code: "23505",
+          detail: "Key (id)=(1) already exists.",
+        }),
+      );
+      const res = await request(app.getHttpServer())
+        .post(route)
+        .send({ schema: "public", table: "users", inserts: [{ id: "1" }] })
+        .expect(400);
+      expect(res.body.message).toBe("duplicate key value violates unique constraint. Key (id)=(1) already exists.");
+      expect(sqlOf(t).at(-1)).toBe("rollback");
+    });
+
+    it("answers a PostgreSQL error without detail with just the message", async () => {
+      queueCatalog();
+      t.pgSession.query.mockRejectedValueOnce(
+        Object.assign(new Error("permission denied for table users"), { severity: "ERROR", code: "42501" }),
+      );
+      const res = await request(app.getHttpServer())
+        .post(route)
+        .send({ schema: "public", table: "users", inserts: [{ id: "1" }] })
+        .expect(400);
+      expect(res.body.message).toBe("permission denied for table users");
+    });
+
+    it("rejects a missing table, a view and a table without a primary key before writing", async () => {
+      for (const r of setup()) t.pgSession.query.mockResolvedValueOnce([r]);
+      t.pgSession.query.mockResolvedValueOnce([result({})]);
+      const missing = await request(app.getHttpServer())
+        .post(route)
+        .send({ schema: "public", table: "nope", inserts: [{}] })
+        .expect(400);
+      expect(missing.body.message).toBe("Table public.nope does not exist in database shop");
+
+      queueCatalog("v");
+      const view = await request(app.getHttpServer()).post(route).send({ schema: "public", table: "users", inserts: [{}] }).expect(400);
+      expect(view.body.message).toBe("public.users is a view and cannot be edited here");
+
+      queueCatalog("r", []);
+      const keyless = await request(app.getHttpServer()).post(route).send({ schema: "public", table: "users", inserts: [{}] }).expect(400);
+      expect(keyless.body.message).toBe("Table public.users has no primary key, so its rows cannot be edited here");
+      expect(sqlOf(t).filter((text) => /^(insert|update|delete)/.test(text))).toEqual([]);
+    });
+
+    it.each([
+      [{ updates: [{ key: {}, set: { name: "x" } }] }, "primary key column id"],
+      [{ updates: [{ key: { id: "1", name: "x" }, set: { name: "x" } }] }, "Column name is not a primary key column"],
+      [{ updates: [{ key: { id: 1 }, set: { name: "x" } }] }, "primary key column id"],
+      [{ updates: [{ key: { id: "1" }, set: {} }] }, "at least one column"],
+      [{ updates: [{ key: { id: "1" }, set: { nope: "x" } }] }, "Column nope does not exist"],
+      [{ updates: [{ key: { id: "1" }, set: { name: 5 } }] }, "column name must be text or null"],
+      [{ inserts: [{ nope: "x" }] }, "Column nope does not exist"],
+      [{ deletes: [{ key: { id: "1", extra: "2" } }] }, "Column extra is not a primary key column"],
+    ])("validates every entry before the first write: %j", async (changes, message) => {
+      queueCatalog();
+      const res = await request(app.getHttpServer())
+        .post(route)
+        .send({ schema: "public", table: "users", deletes: [{ key: { id: "9" } }], ...changes })
+        .expect(400);
+      expect(res.body.message).toContain(message);
+      expect(sqlOf(t).filter((text) => /^(insert|update|delete)/.test(text))).toEqual([]);
+      expect(sqlOf(t).at(-1)).toBe("rollback");
+    });
+
+    it("rejects bodies the pipe can check without connecting", async () => {
+      const many = Array.from({ length: 501 }, () => ({}));
+      const bodies = [
+        {},
+        { schema: "public" },
+        { schema: "public", table: "users" },
+        { schema: "public", table: "users", inserts: [] },
+        { schema: "public", table: "users", inserts: many },
+        { schema: "public", table: "users", inserts: [{}], updates: Array.from({ length: 500 }, () => ({ key: {}, set: {} })) },
+        { schema: "public", table: "users", inserts: "x" },
+        { schema: "public", table: "users", inserts: [5] },
+        { schema: "public", table: "users", inserts: [{}], extra: 1 },
+      ];
+      for (const body of bodies) await request(app.getHttpServer()).post(route).send(body).expect(400);
+      expect(t.pgConnect).not.toHaveBeenCalled();
+    });
+
+    it("is behind the session guard and the origin check", async () => {
+      const out = await createTestApp(false);
+      await request(out.app.getHttpServer()).post(route).send({ schema: "public", table: "users", inserts: [{}] }).expect(401);
+      expect(out.pgConnect).not.toHaveBeenCalled();
+      await out.app.close();
+      await request(app.getHttpServer())
+        .post(route)
+        .set("Origin", "https://evil.example")
+        .send({ schema: "public", table: "users", inserts: [{}] })
+        .expect(403);
+      expect(t.pgConnect).not.toHaveBeenCalled();
+    });
+  });
 });

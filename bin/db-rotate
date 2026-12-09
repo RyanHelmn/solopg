@@ -2,7 +2,8 @@
 set -euo pipefail
 # shellcheck source=/dev/null
 . "$(dirname "$(readlink -f "$0")")/lib"
-N="${1:?usage: solopg rotate <database> [--yes]}"
+N="${1:-}"
+[ -n "$N" ] || { echo "usage: solopg rotate <database> [--yes]"; exit 1; }
 YES=0
 for a in "${@:2}"; do case "$a" in --yes) YES=1 ;; *) echo "unknown option $a"; exit 1 ;; esac; done
 valid_name "$N"
@@ -12,6 +13,8 @@ refuse_protected "$N"
 registered "$N"
 HAVE_ROLE=$(P -c "select 1 from pg_roles where rolname='$N'")
 [ -n "$HAVE_ROLE" ] || { echo "user $N does not exist: nothing done"; exit 1; }
+PRIV=$(P -c "select 1 from pg_roles where rolname='$N' and (rolsuper or rolcreaterole or rolreplication or rolbypassrls)")
+[ -z "$PRIV" ] || { echo "user $N is a privileged role (superuser, createrole, replication or bypassrls): solopg will not hand out its password, nothing done"; exit 1; }
 if [ $YES = 0 ]; then
   ( : </dev/tty ) 2>/dev/null || { echo "no terminal to confirm on: nothing changed, re-run with --yes"; exit 1; }
   read -rp "the old password stops working at once; type $N to give it a new one: " a </dev/tty
@@ -20,5 +23,6 @@ fi
 PARENT=$(registry_parent "$N")
 PW=$(openssl rand -hex 24)
 P <<<"$QUIET alter role \"$N\" password '$PW';"
-registry_put "$N" "$PARENT" <<<"$PW" || { urls "$N" "$PW"; echo "the new password is set but could not be stored: save the URLs above, they will not be shown again"; exit 1; }
+registry_put "$N" "$PARENT" <<<"$PW" || { echo "the new password is set but could not be stored: run 'solopg rotate $N' again"; exit 1; }
+P -c "select pg_terminate_backend(pid) from pg_stat_activity where usename = '$N'" >/dev/null
 urls "$N" "$PW"

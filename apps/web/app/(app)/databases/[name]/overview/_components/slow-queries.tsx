@@ -35,7 +35,7 @@ export function SlowQueries({ queries }: { queries: SlowQuery[] }) {
               const sorted = column.getIsSorted();
               const Icon = sorted === "asc" ? ArrowUpIcon : sorted === "desc" ? ArrowDownIcon : ArrowUpDownIcon;
               const label = String(column.columnDef.header);
-              return column.id === "query" ? (
+              return !column.getCanSort() ? (
                 <th key={column.id} scope="col" className="px-3 py-2 text-xs font-medium">
                   {label}
                 </th>

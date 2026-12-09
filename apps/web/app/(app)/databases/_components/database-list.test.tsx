@@ -94,6 +94,17 @@ describe("DatabaseList", () => {
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
   });
 
+  it("opens the rotate password dialog from the menu", async () => {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <DatabaseList databases={databases} canExpose />
+      </QueryClientProvider>,
+    );
+    await openMenu("shop");
+    await userEvent.click(screen.getByRole("menuitem", { name: "Rotate password" }));
+    expect(await screen.findByRole("dialog", { name: /Rotate/ })).toBeInTheDocument();
+  });
+
   it("links every database and branch to its explorer", () => {
     render(<DatabaseList databases={databases} canExpose />);
     expect(screen.getByRole("link", { name: "Open shop" })).toHaveAttribute("href", "/databases/shop/tables");

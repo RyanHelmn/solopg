@@ -1,6 +1,8 @@
 import { BadRequestException, HttpException, Inject, Injectable } from "@nestjs/common";
 import { SolopgCliService } from "../cli/solopg-cli.service.js";
 import { parseConnectionUrls } from "../databases/connection-urls.js";
+import { buildDeleteSql, buildInsertSql, buildUpdateSql } from "./changes-sql.js";
+import type { ChangesDto } from "./dto/changes.dto.js";
 import type { RowsDto } from "./dto/rows.dto.js";
 import { PG_CONNECT, type PgConnect, type PgCredentials, type PgSession } from "./pg-connection.js";
 import type { PgField, PgResult } from "./result-collector.js";
@@ -28,7 +30,7 @@ where c.relkind in ('r', 'v', 'm', 'p', 'f')
 order by n.nspname, c.relname, a.attnum`;
 
 const COLUMNS_SQL = `
-select a.attname
+select a.attname, c.relkind::text
 from pg_catalog.pg_class c
 join pg_catalog.pg_namespace n on n.oid = c.relnamespace
 join pg_catalog.pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
@@ -43,6 +45,12 @@ cross join pg_catalog.unnest(con.conkey) with ordinality as k(attnum, ord)
 join pg_catalog.pg_attribute a on a.attrelid = c.oid and a.attnum = k.attnum
 where n.nspname = $1 and c.relname = $2
 order by k.ord`;
+
+const RELATION_KINDS: Record<string, string> = {
+  v: "a view",
+  m: "a materialized view",
+  f: "a foreign table",
+};
 
 const TYPES_SQL = `
 select oid::text, pg_catalog.format_type(oid, null)
@@ -165,6 +173,77 @@ export class ExplorerService {
         },
         durationMs: Math.round(performance.now() - started),
       };
+    }
+  }
+
+  async changes(name: string, dto: ChangesDto) {
+    const { schema, table } = dto;
+    const updates = dto.updates ?? [];
+    const inserts = dto.inserts ?? [];
+    const deletes = dto.deletes ?? [];
+    const total = updates.length + inserts.length + deletes.length;
+    if (total < 1 || total > 500) throw new BadRequestException("A save needs between 1 and 500 changes");
+    try {
+      return await this.withSession(name, false, async (session) => {
+        const [known] = await session.query(COLUMNS_SQL, [schema, table]);
+        if (!known.rows.length) {
+          throw new BadRequestException(`Table ${schema}.${table} does not exist in database ${name}`);
+        }
+        const kind = RELATION_KINDS[known.rows[0]![1]!];
+        if (kind) throw new BadRequestException(`${schema}.${table} is ${kind} and cannot be edited here`);
+        const columns = new Set(known.rows.map(([column]) => column!));
+        const [keys] = await session.query(PRIMARY_KEY_SQL, [schema, table]);
+        const primaryKey = keys.rows.map(([column]) => column!);
+        if (!primaryKey.length) {
+          throw new BadRequestException(`Table ${schema}.${table} has no primary key, so its rows cannot be edited here`);
+        }
+        const checkKey = (key: unknown) => {
+          const entries = typeof key === "object" && key !== null ? Object.entries(key) : [];
+          for (const column of primaryKey) {
+            if (!entries.some(([given, value]) => given === column && typeof value === "string")) {
+              throw new BadRequestException(`The key for ${schema}.${table} must give a text value for primary key column ${column}`);
+            }
+          }
+          const extra = entries.find(([given]) => !primaryKey.includes(given));
+          if (extra) throw new BadRequestException(`Column ${extra[0]} is not a primary key column of ${schema}.${table}`);
+        };
+        const checkValues = (row: unknown) => {
+          if (typeof row !== "object" || row === null) throw new BadRequestException("Each change needs an object of column values");
+          for (const [column, value] of Object.entries(row)) {
+            if (!columns.has(column)) {
+              throw new BadRequestException(`Column ${column} does not exist in table ${schema}.${table}`);
+            }
+            if (value !== null && typeof value !== "string") {
+              throw new BadRequestException(`The value for column ${column} must be text or null`);
+            }
+          }
+        };
+        for (const { key, set } of updates) {
+          checkKey(key);
+          checkValues(set);
+          if (!Object.keys(set).length) throw new BadRequestException("An update needs at least one column to set");
+        }
+        for (const row of inserts) checkValues(row);
+        for (const { key } of deletes) checkKey(key);
+
+        const writeOne = async (built: { text: string; values: (string | null)[] }, key: Record<string, string>) => {
+          const [written] = await session.query(built.text, built.values);
+          if (written.rowCount !== 1) {
+            const shown = primaryKey.map((column) => `${column}=${key[column]}`).join(", ");
+            throw new BadRequestException(`A row you changed no longer exists (key ${shown}). Nothing was saved.`);
+          }
+        };
+        for (const { key } of deletes) await writeOne(buildDeleteSql(schema, table, primaryKey, key), key);
+        for (const { key, set } of updates) await writeOne(buildUpdateSql(schema, table, primaryKey, key, set), key);
+        for (const row of inserts) {
+          const built = buildInsertSql(schema, table, row);
+          await session.query(built.text, built.values);
+        }
+        return { updated: updates.length, inserted: inserts.length, deleted: deletes.length };
+      });
+    } catch (error) {
+      if (!isDatabaseError(error)) throw error;
+      throw new BadRequestException(error.detail ? `${error.message}. ${error.detail}` : error.message);
     }
   }
 

@@ -64,7 +64,37 @@ $F extension app on pg_trgm >/dev/null
 t "list shows the installed version" [ "$(js "$($F extension app)" "@> '[{\"name\":\"pg_trgm\",\"locked\":false}]'")" = t ]
 n "list shows pg_trgm as off" [ "$(js "$($F extension app)" "@> '[{\"name\":\"pg_trgm\",\"version\":null}]'")" = t ]
 $F extension app on pg_stat_statements >/dev/null
-t "a listed extension goes into public as the superuser" [ "$(q -d app -c "select n.nspname from pg_extension e join pg_namespace n on n.oid=e.extnamespace where extname='pg_stat_statements'")" = public ]
+t "a listed extension goes into public" [ "$(q -d app -c "select n.nspname from pg_extension e join pg_namespace n on n.oid=e.extnamespace where extname='pg_stat_statements'")" = public ]
+
+echo "--- 2a listed extensions run their install script where the owner cannot plant anything"
+X=$(/usr/pgsql/bin/pg_config --sharedir)/extension
+printf "comment = 'test'\ndefault_version = '1.0'\nrelocatable = true\n" > "$X/vector.control"
+echo "create function vector_marker() returns int language sql as 'select 1';" > "$X/vector--1.0.sql"
+printf "comment = 'test'\ndefault_version = '1.0'\nrelocatable = false\n" > "$X/postgis.control"
+echo "create function postgis_marker() returns int language sql as 'select 1';" > "$X/postgis--1.0.sql"
+t "list offers vector" [ "$(js "$($F extension app)" "@> '[{\"name\":\"vector\",\"version\":null,\"locked\":false}]'")" = t ]
+tcp "$PW1" app app "create schema solopg_ext_tmp" >/dev/null
+n "on with the owner squatting the install schema" $F extension app on vector
+t "squatted install created nothing" [ "$(q -d app -c "select count(*) from pg_extension where extname='vector'")" = 0 ]
+tcp "$PW1" app app "drop schema solopg_ext_tmp" >/dev/null
+$F extension app on vector >/dev/null
+t "a relocatable listed extension ends up in public" [ "$(q -d app -c "select n.nspname from pg_extension e join pg_namespace n on n.oid=e.extnamespace where extname='vector'")" = public ]
+t "its function is in public" [ "$(tcp "$PW1" app app "select public.vector_marker()")" = 1 ]
+t "the install schema is gone" [ "$(q -d app -c "select count(*) from pg_namespace where nspname='solopg_ext_tmp'")" = 0 ]
+t "on twice says so" grep -q 'already on' <<<"$($F extension app on vector)"
+$F extension app off vector >/dev/null
+tcp "$PW1" app app "create function public.mine() returns int language sql as 'select 1'" >/dev/null
+refuse "a fixed-schema listed extension beside the owner's functions" "already holds functions or operators of its own" $F extension app on postgis
+t "refused install created nothing" [ "$(q -d app -c "select count(*) from pg_extension where extname='postgis'")" = 0 ]
+tcp "$PW1" app app "drop function public.mine()" >/dev/null
+$F extension app on postgis >/dev/null
+t "a fixed-schema listed extension installs into a clean public" [ "$(tcp "$PW1" app app "select public.postgis_marker()")" = 1 ]
+$F extension app off postgis >/dev/null
+rm "$X/postgis.control"
+q -d app -c "create extension vector" >/dev/null
+rm "$X/vector.control"
+refuse "off an extension whose files are gone" "cannot be switched off here" $F extension app off vector
+q -d app -c "drop extension vector" >/dev/null
 
 echo "--- 2b extension off"
 tcp "$PW1" app app "create table words (w text); create index words_trgm on words using gin (w gin_trgm_ops)" >/dev/null
@@ -89,6 +119,7 @@ t "on still works as the owner" $F extension app on citext
 q -c "alter database app reset search_path"
 
 echo "--- 3 rotate"
+refuse "rotate without a name" "usage: solopg rotate" $F rotate
 refuse "rotate an unregistered database" "other was not created by Solopg" $F rotate other --yes
 refuse "rotate a protected database" "is protected" $F rotate solopg --yes
 refuse "rotate with an unknown option" "unknown option" $F rotate app --now
@@ -110,7 +141,31 @@ t "the branch has its new password" tcp "$BPW" app_dev app_dev
 t "rotate kept the branch's parent" [ "$(q -d solopg -c "select parent from registry where name='app_dev'")" = app ]
 t "rotating the branch left the parent alone" tcp "$PW2" app app
 (sleep 1; echo app) | script -qec "$F rotate app" /dev/null >/dev/null
-n "typed confirmation did not rotate" tcp "$PW2" app app
-for p in "$PW2" "$BPW" "$(pw "$($F url app | head -1)")"; do n "a rotated password is in the log" grep -qF "$p" $LOG; done
+PW3=$(pw "$($F url app | head -1)")
+tcp "$PW3" app app "select pg_sleep(30)" >/dev/null 2>&1 &
+HELD=$!
+sleep 1
+PW4=$(pw "$($F rotate app --yes | head -1)")
+n "a session opened with the old password survived" wait $HELD
+q -c "alter role app createrole"
+refuse "rotate a privileged user" "is a privileged role" $F rotate app --yes
+t "refused rotate kept the password" tcp "$PW4" app app
+q -c "alter role app nocreaterole"
+cat > /usr/local/bin/openssl <<'P'
+#!/bin/bash
+[ "$1" = enc ] && [ -e /tmp/enc_fails ] && exit 1
+exec /usr/bin/openssl "$@"
+P
+chmod +x /usr/local/bin/openssl
+touch /tmp/enc_fails
+out=$($F rotate app --yes 2>&1) && { echo "FAIL: rotate with a failing store exited 0"; exit 1; }
+t "failed store message" grep -q "could not be stored: run 'solopg rotate app' again" <<<"$out"
+n "failed store printed the URLs" grep -q 'postgres://' <<<"$out"
+rm /tmp/enc_fails
+t "failed store left the old stored password" [ "$(pw "$($F url app | head -1)")" = "$PW4" ]
+n "failed store kept the old password working" tcp "$PW4" app app
+PW5=$(pw "$($F rotate app --yes | head -1)")
+t "rotate again repairs it" tcp "$PW5" app app
+for p in "$PW2" "$PW3" "$PW4" "$PW5" "$BPW" "$(pw "$($F url app | head -1)")"; do n "a rotated password is in the log" grep -qF "$p" $LOG; done
 t "log was written" grep -q 'create role dbuser_monitor' $LOG
 echo ALL PASSED

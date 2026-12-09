@@ -22,7 +22,7 @@ export function RotatePasswordDialog({ name, exposed, onClose }: { name: string;
     <TypeNameDialog
       name={name}
       title={`Rotate password for ${name}`}
-      description={`This sets a new password for ${name}. The old password stops working immediately, so every app using this database must be given the new connection string.`}
+      description={`This sets a new password for ${name}. The old password stops working immediately and open connections are closed, so every app using this database must be given the new connection string.`}
       submitLabel="Rotate password"
       pending={rotate.isPending}
       progress="Setting the new password."

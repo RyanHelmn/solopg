@@ -103,7 +103,7 @@ it("switches an extension off with DELETE and shows the server's message when it
 it("disables the switch of a locked extension", async () => {
   setup();
   expect(await screen.findByRole("switch", { name: "Enable plpgsql" })).toBeDisabled();
-  expect(screen.getByText("Installed by Pigsty")).toBeInTheDocument();
+  expect(screen.getByText("Managed on the server")).toBeInTheDocument();
   expect(screen.getByRole("switch", { name: "Enable pg_trgm" })).toBeEnabled();
 });
 

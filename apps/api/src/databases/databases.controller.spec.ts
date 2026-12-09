@@ -111,7 +111,7 @@ describe("databases routes", () => {
   it("GET /databases/:name/stats returns the parsed stats", async () => {
     const stats = { sizeBytes: 7654321, connections: 2, slowQueries: [{ query: "select $1", calls: 3, meanMs: 1.5, totalMs: 4.5 }] };
     cli.run.mockResolvedValue(`${JSON.stringify(stats)}\n`);
-    const res = await request(app.getHttpServer()).get("/databases/shop/stats").expect(200);
+    const res = await request(app.getHttpServer()).get("/databases/shop/stats").expect(200).expect("Cache-Control", "no-store");
     expect(res.body).toEqual(stats);
     expect(cli.run).toHaveBeenCalledWith(["stats", "shop"]);
   });
@@ -119,7 +119,7 @@ describe("databases routes", () => {
   it("GET /databases/:name/extensions returns the parsed list", async () => {
     const list = [{ name: "pg_trgm", version: null, defaultVersion: "1.6", description: "trigrams", locked: false }];
     cli.run.mockResolvedValue(`${JSON.stringify(list)}\n`);
-    const res = await request(app.getHttpServer()).get("/databases/shop/extensions").expect(200);
+    const res = await request(app.getHttpServer()).get("/databases/shop/extensions").expect(200).expect("Cache-Control", "no-store");
     expect(res.body).toEqual(list);
     expect(cli.run).toHaveBeenCalledWith(["extension", "shop"]);
   });

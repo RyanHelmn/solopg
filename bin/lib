@@ -2,7 +2,7 @@
 B=/usr/pgsql/bin
 KEY=/etc/solopg.key
 ENC=(openssl enc -aes-256-cbc -pbkdf2 -a -A -pass "file:$KEY")
-QUIET="set log_statement = 'none'; set log_min_error_statement = 'panic'; set log_min_duration_statement = -1; set log_min_duration_sample = -1; set log_transaction_sample_rate = 0; set pg_stat_statements.track_utility = off;"
+QUIET="set log_statement = 'none'; set log_min_error_statement = 'panic'; set log_min_duration_statement = -1; set log_min_duration_sample = -1; set log_transaction_sample_rate = 0; set pg_stat_statements.track_utility = off; set pgaudit.log = 'none';"
 need_root() { [ "$(id -u)" = 0 ] || { echo "run as root"; exit 1; }; }
 valid_name() { [[ "$1" =~ ^[a-z_][a-z0-9_]{0,62}$ ]] || { echo "names must be lowercase letters, digits and underscores"; exit 1; }; }
 P() { sudo -u postgres "$B"/psql -v ON_ERROR_STOP=1 -XAtq "$@"; }
@@ -37,7 +37,8 @@ registry_ready() {
   [ -n "$(P -d solopg -c "select to_regclass('public.registry')")" ]
 }
 registry_put() {
-  local e; e=$("${ENC[@]}")
+  local e; e=$("${ENC[@]}") || return 1
+  [ -n "$e" ] || return 1
   P -d solopg -v n="$1" -v p="${2:-}" -v e="$e" <<<"insert into registry (name, password_enc, parent) values (:'n', :'e', nullif(:'p', '')) on conflict (name) do update set password_enc = excluded.password_enc, parent = excluded.parent"
 }
 registry_has() { [ -n "$(P -d solopg -c "select 1 from registry where name='$1'")" ]; }

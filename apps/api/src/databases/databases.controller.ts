@@ -55,11 +55,13 @@ export class DatabasesController {
   }
 
   @Get(":name/stats")
+  @Header("Cache-Control", "no-store")
   stats(@Param("name") name: string) {
     return this.databases.stats(name);
   }
 
   @Get(":name/extensions")
+  @Header("Cache-Control", "no-store")
   extensions(@Param("name") name: string) {
     return this.databases.extensions(name);
   }

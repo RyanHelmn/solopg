@@ -16,7 +16,7 @@ export function ExtensionRow({ database, extension }: { database: string; extens
         </p>
         <p className="text-xs text-muted-foreground">{description}</p>
       </div>
-      {locked && <span className="text-xs text-muted-foreground">Installed by Pigsty</span>}
+      {locked && <span className="text-xs text-muted-foreground">Managed on the server</span>}
       <Switch
         aria-label={`Enable ${name}`}
         checked={version !== null}

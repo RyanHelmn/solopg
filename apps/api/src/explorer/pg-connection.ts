@@ -11,7 +11,7 @@ export interface PgCredentials {
 }
 
 export interface PgSession {
-  query(text: string, values?: (string | number)[]): Promise<PgResult[]>;
+  query(text: string, values?: (string | number | null)[]): Promise<PgResult[]>;
   script(text: string, rowCap: number): Promise<PgResult[]>;
   end(): Promise<void>;
 }
@@ -51,7 +51,7 @@ export const connectPg: PgConnect = async (credentials) => {
     }
   };
 
-  const execute = (text: string, values: (string | number)[] | undefined, rowCap: number) =>
+  const execute = (text: string, values: (string | number | null)[] | undefined, rowCap: number) =>
     new Promise<PgResult[]>((resolve, reject) => {
       const collector = new ResultCollector(rowCap);
       const query = new pg.Query({ text, values, rowMode: "array" } as pg.QueryConfig);

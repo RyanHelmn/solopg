@@ -87,6 +87,10 @@ t "suggests a backup" grep -q "solopg backup now" <<<"$out"
 t "log is root-only" [ "$(stat -c '%a' /var/lib/solopg)" = 700 ]
 
 echo "--- 3 failures"
+fresh; touch .fail_up
+out=$($F restore --time "$OK" --yes || true)
+t "a failed start after the replay says the data is restored" grep -q "is already back to $OK UTC" <<<"$out"
+n "and offers to put the old data back over the new history" grep -q "To put it back" <<<"$out"
 fresh; touch .fail_rules
 out=$($F restore --time "$OK" --yes || true)
 t "access rules that cannot be re-applied are reported" grep -q "access rules could not be re-applied" <<<"$out"

@@ -1,25 +1,25 @@
 Cmnd_Alias SOLOPG_API = \
-    /usr/local/bin/solopg list "", \
-    /usr/local/bin/solopg status "", \
-    /usr/local/bin/solopg version "", \
-    /usr/local/bin/solopg update-start "", \
-    /usr/local/bin/solopg config "", \
+    /usr/local/bin/solopg list, \
+    /usr/local/bin/solopg status, \
+    /usr/local/bin/solopg version, \
+    /usr/local/bin/solopg update-start, \
+    /usr/local/bin/solopg config, \
     /usr/local/bin/solopg create *, \
     /usr/local/bin/solopg url *, \
     /usr/local/bin/solopg stats *, \
     /usr/local/bin/solopg extension *, \
     /usr/local/bin/solopg rotate *, \
     /usr/local/bin/solopg drop *, \
-    /usr/local/bin/solopg alerts "", \
+    /usr/local/bin/solopg alerts, \
     /usr/local/bin/solopg alerts set, \
     /usr/local/bin/solopg alerts test, \
-    /usr/local/bin/solopg backup "", \
+    /usr/local/bin/solopg backup, \
     /usr/local/bin/solopg backup s3, \
     /usr/local/bin/solopg backup now, \
     /usr/local/bin/solopg backup log, \
     /usr/local/bin/solopg restore-db *, \
     /usr/local/bin/solopg import *, \
-    /usr/local/bin/solopg import-status "", \
+    /usr/local/bin/solopg import-status, \
     /usr/local/bin/solopg import-status *, \
     /usr/local/bin/solopg branch *, \
     /usr/local/bin/solopg expose *, \

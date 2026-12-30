@@ -43,12 +43,14 @@ undo() {
   exit 1
 }
 apply || { tail -25 "$LOG"; undo "failed to apply"; }
-LIVE=$(cat /etc/pgbouncer/pgb_hba.conf /pg/data/pg_hba.conf | grep -cE "^hostssl +$D +$U +" || true)
 if [ $OFF = 1 ]; then
+  LIVE=$(cat /etc/pgbouncer/pgb_hba.conf /pg/data/pg_hba.conf | grep -cE "^hostssl +$D +$U +" || true)
   [ "$LIVE" = 0 ] || undo "$D still has $LIVE public rule(s) live"
   echo "$D is private: new connections from the internet are refused, ones already open stay until they disconnect"
 else
-  [ "$LIVE" = 2 ] || undo "expected 2 live rules for $D, found $LIVE"
+  for F in /etc/pgbouncer/pgb_hba.conf /pg/data/pg_hba.conf; do
+    grep -qE "^hostssl +$D +$U +0\.0\.0\.0/0 +" "$F" || undo "no live rule for $D in $F"
+  done
   echo "$D is exposed over TLS"; public_urls
 fi
 rm -f "$LOG"

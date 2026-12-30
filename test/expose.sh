@@ -9,8 +9,9 @@ sed -i '/^    pg_version:/i\    pgb_hba_rules:' pigsty.yml
 cat > pgsql.yml <<'P'
 #!/bin/bash
 if [ -f .fail_once ]; then rm .fail_once; echo boom; exit 1; fi
-sed -n '/^    pgb_hba_rules:/,/^    [a-z]/p' pigsty.yml | grep 'addr: world' | sed -E 's/.*user: ([a-z_]+) ,db: ([a-z_]+) .*/hostssl \2 \1 0.0.0.0\/0 scram-sha-256/' > /etc/pgbouncer/pgb_hba.conf
-sed -n '/^        pg_hba_rules:/,/^        [a-z]/p' pigsty.yml | grep 'addr: world' | sed -E 's/.*user: ([a-z_]+) ,db: ([a-z_]+) .*/hostssl \2 \1 0.0.0.0\/0 scram-sha-256/' > /pg/data/pg_hba.conf
+sed -n '/^    pgb_hba_rules:/,/^    [a-z]/p' pigsty.yml | grep 'addr: world' | sed -E 's/.*user: ([a-z_]+) ,db: ([a-z_]+) .*/hostssl \2 \1 0.0.0.0\/0 scram-sha-256\nhostssl \2 \1 ::\/0 scram-sha-256/' > /etc/pgbouncer/pgb_hba.conf
+sed -n '/^        pg_hba_rules:/,/^        [a-z]/p' pigsty.yml | grep 'addr: world' | sed -E 's/.*user: ([a-z_]+) ,db: ([a-z_]+) .*/hostssl \2 \1 0.0.0.0\/0 scram-sha-256\nhostssl \2 \1 ::\/0 scram-sha-256/' > /pg/data/pg_hba.conf
+if [ -f .drop_once ]; then : > "$(cat .drop_once)"; rm .drop_once; fi
 P
 chmod +x pgsql.yml
 printf 'PIGSTY_HOME=/root/pigsty\nCLUSTER=pg-meta\nPRIVATE_HOST=10.0.0.2\nPUBLIC_HOST=\nPG_PORT=5432\nPOOLER_PORT=6432\n' > /etc/solopg.conf
@@ -75,7 +76,7 @@ printf 'PIGSTY_HOME=/root/pigsty\nCLUSTER=pg-meta\nPRIVATE_HOST=10.0.0.2\nPUBLIC
 echo "--- 3 expose"
 $PP expose shop_dev
 [ "$(grep -c "$RULE" pigsty.yml)" = 2 ] || { echo "FAIL: expected 2 rules in pigsty.yml"; exit 1; }
-[ "$(live)" = 2 ] || { echo "FAIL: expected 2 live rules"; exit 1; }
+[ "$(live)" = 4 ] || { echo "FAIL: expected 4 live rules"; exit 1; }
 echo "--- 4 expose again (idempotent)"
 out=$($PP expose shop_dev | head -1); echo "$out"
 [ "$out" = "shop_dev is already exposed" ] || { echo "FAIL: second expose did not report already exposed"; exit 1; }
@@ -112,14 +113,23 @@ if $PP expose shop_dev; then echo "FAIL: expose succeeded with a failing playboo
 cmp pigsty.yml /root/pigsty.before || { echo "FAIL: pigsty.yml not restored after failed playbook"; exit 1; }
 $PP expose shop_dev
 [ "$(grep -c "$RULE" pigsty.yml)" = 2 ] || { echo "FAIL: expose after failure did not apply 2 rules"; exit 1; }
-[ "$(live)" = 2 ] || { echo "FAIL: expected 2 live rules after retry"; exit 1; }
+[ "$(live)" = 4 ] || { echo "FAIL: expected 4 live rules after retry"; exit 1; }
+echo "--- 11b a rule missing from one live file is rolled back"
+$PP unexpose shop_dev
+for f in /etc/pgbouncer/pgb_hba.conf /pg/data/pg_hba.conf; do
+  echo "$f" > .drop_once
+  if out=$($PP expose shop_dev); then echo "FAIL: expose succeeded with no rule in $f"; exit 1; fi
+  grep -q "no live rule for shop_dev in $f: change undone" <<<"$out" || { echo "FAIL: wrong message: $out"; exit 1; }
+  cmp pigsty.yml /root/pigsty.before || { echo "FAIL: pigsty.yml not restored after a missing live rule"; exit 1; }
+  [ "$(live)" = 0 ] || { echo "FAIL: live rules left after a missing live rule"; exit 1; }
+done
 echo "--- 12 empty pgb_hba_rules list is filled and emptied again"
 $PP unexpose shop_dev
 sed -i 's/^    pgb_hba_rules:.*/    pgb_hba_rules: []/' pigsty.yml
 $PP expose shop_dev
 grep -qx '    pgb_hba_rules:' pigsty.yml || { echo "FAIL: [] not turned into a block list"; exit 1; }
 [ "$(grep -c "$RULE" pigsty.yml)" = 2 ] || { echo "FAIL: expose on [] did not write 2 rules"; exit 1; }
-[ "$(live)" = 2 ] || { echo "FAIL: expected 2 live rules after expose on []"; exit 1; }
+[ "$(live)" = 4 ] || { echo "FAIL: expected 4 live rules after expose on []"; exit 1; }
 $PP unexpose shop_dev
 grep -qx '    pgb_hba_rules: \[\]' pigsty.yml || { echo "FAIL: last rule removed but the list is not []"; exit 1; }
 [ "$(live)" = 0 ] || { echo "FAIL: live rules left"; exit 1; }
